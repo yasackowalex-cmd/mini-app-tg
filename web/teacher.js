@@ -473,7 +473,6 @@
     // среди тех, кто его решал; номера, где верных меньше 60%, — красные
     // у ЕГЭ и ОГЭ разные номера: сетка по каждому экзамену, который есть среди выбранных учеников
     const kinds = ['ЕГЭ', 'ОГЭ'].filter(ex => active.some(x => x.st.ex === ex));
-    let hard = [];
     const grid = kinds.map(ex => {
       const act = active.filter(x => x.st.ex === ex);
       const cls = KIMS_OF(ex).map(k => {
@@ -481,7 +480,6 @@
         const acc = tried.length ? tried.reduce((a, x) => a + x.st.ks[k].acc, 0) / tried.length : 0;
         return { k, tried: tried.length, done: tried.filter(x => x.st.ks[k].state === 'done').length, acc };
       });
-      hard = hard.concat(cls.filter(c => c.tried && c.acc < 0.8).sort((a, b) => a.acc - b.acc).slice(0, 3).map(c => (kinds.length > 1 ? ex + ' ' : '') + c.k));
       // пробники: сколько учеников писали и средний результат последнего пробника
       const last = all.filter(x => x.st.ex === ex).map(x => examsOf(x.s, ex)[0]).filter(Boolean);
       const avg = last.length ? Math.round(last.reduce((a, e) => a + e.score, 0) / last.length) : 0;
@@ -489,11 +487,10 @@
       title="№ ${c.k}: решали ${c.tried}, освоили ${c.done}, верных в среднем ${pc(c.acc)}%"><b>${c.k}</b><small>${c.tried ? pc(c.acc) + '%' : '—'}</small></span>`).join('')}</div>${last.length
         ? `<p class="small">Пробники: писали <b>${last.length}</b>, последний в среднем <b>${ex === 'ОГЭ' ? `«${ogeMark(avg)}» · ${avg} из 39` : `${testScore(avg)} из 100`}</b></p>` : ''}`;
     }).join('');
-    const waitAll = all.reduce((a, x) => a + p2List(x.s.tg_id).filter(e => !has(e[3])).length, 0);
     const whom = g ? `Класс ${esc(g)}` : who === 'mine' && data.mine ? 'Мои ученики' : who === 'other' && data.mine ? 'Остальные' : 'Все ученики';
     const whomEx = exSel() ? `${g ? whom : whom === 'Все ученики' ? 'Ученики' : whom} ${exSel()}` : whom;
     const summary = `<details class="t-sum" id="t-sum"${sumOpen ? ' open' : ''}>
-      <summary><b>Сводка: ${whomEx}</b> <span class="cnt">решают ${active.length} из ${all.length}${waitAll ? ` · 2 часть на проверку ${waitAll}` : ''}${hard.length ? ` · хуже всего № ${hard.join(', ')}` : ''}</span></summary>
+      <summary><b>Сводка: ${whomEx}</b></summary>
       ${active.length ? `${grid}
       <p class="legend"><span class="kc good"></span> верных 80% и больше <span class="kc mid"></span> 60–80% <span class="kc bad"></span> меньше 60% <span class="kc none"></span> не решали</p>
 `
