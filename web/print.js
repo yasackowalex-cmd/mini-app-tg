@@ -5,14 +5,17 @@
   const $ = id => document.getElementById(id);
   const OPTS = ['name', 'kim', 'id', 'line', 'space', 'ans', 'sol'];
   let byId = {}, ids = [];
-  // клетка 5 мм векторными линиями (SVG): в PDF и при печати линии чёткие, а не размытая картинка-градиент.
-  // Линий с запасом, лишнее обрезает сам svg; рамка — у .p2space.
-  const GRID = (() => {
+  const MM = 96 / 25.4;
+  // клетка ≈5 мм векторными линиями (SVG): в PDF и при печати линии чёткие, а не размытая картинка-градиент.
+  // Размер клетки подгоняется под ширину поля, чтобы по горизонтали помещалось целое число клеток.
+  function cellOf(b) { const w = b.clientWidth; return w / Math.max(1, Math.round(w / (5 * MM))); }
+  function drawGrid(b) {
+    const w = b.clientWidth, h = b.clientHeight, c = cellOf(b);
     let l = '';
-    for (let x = 5; x < 200; x += 5) l += `<line x1="${x}mm" y1="0" x2="${x}mm" y2="100%"/>`;
-    for (let y = 5; y < 280; y += 5) l += `<line x1="0" y1="${y}mm" x2="100%" y2="${y}mm"/>`;
-    return `<svg class="p2grid" width="100%" height="100%" aria-hidden="true">${l}</svg>`;
-  })();
+    for (let x = c; x < w - 1; x += c) l += `<line x1="${x.toFixed(2)}" y1="0" x2="${x.toFixed(2)}" y2="${h}"/>`;
+    for (let y = c; y < h - 1; y += c) l += `<line x1="0" y1="${y.toFixed(2)}" x2="${w}" y2="${y.toFixed(2)}"/>`;
+    b.innerHTML = `<svg class="p2grid" width="${w}" height="${h}">${l}</svg>`;
+  }
 
   function readHash() {
     const p = new URLSearchParams(location.hash.slice(1));
@@ -61,7 +64,7 @@
         ${figs ? `<div class="figs">${figs}</div>` : ''}
         ${opt('line') && t.kim <= 20 ? `<p class="ans-line">Ответ:<span class="fill"></span>${t.unit ? t.unit : ''}</p>` : ''}
         ${space ? '' : metaHtml}
-        ${space ? `${metaHtml}<div class="p2space${t.exam !== 'ОГЭ' && t.kim >= 25 ? ' big' : ''}" aria-hidden="true">${GRID}</div>` : ''}
+        ${space ? `${metaHtml}<div class="p2space${t.exam !== 'ОГЭ' && t.kim >= 25 ? ' big' : ''}" aria-hidden="true"></div>` : ''}
       </li>`;
     }).join('');
 
@@ -76,12 +79,11 @@
   // клетка второй части занимает всё место до низа страницы: задача с клеткой начинается с новой страницы,
   // поэтому высоту клетки можно посчитать заранее. Лист на экране шириной с A4 (поля 18 мм, как при печати),
   // текст и рисунки занимают столько же места, сколько на бумаге. На узком экране оставляем высоту из CSS.
-  const MM = 96 / 25.4;
   function fitGrids() {
     const sheet = document.querySelector('.sheet');
     const boxes = [...document.querySelectorAll('.p2space')];
     boxes.forEach(b => { b.style.height = ''; });
-    if (!sheet || Math.abs(sheet.offsetWidth - 210 * MM) > 3) return;
+    if (!sheet || Math.abs(sheet.offsetWidth - 210 * MM) > 3) { boxes.forEach(drawGrid); return; }
     const top0 = sheet.getBoundingClientRect().top + 14 * MM;        // начало текста первой страницы
     boxes.forEach(b => {
       const li = b.closest('.ptask');
@@ -90,7 +92,9 @@
       const page = (first ? 297 - 13 - 18 : 297 - 22 - 18) * MM;
       const used = b.getBoundingClientRect().top - (first ? top0 : li.getBoundingClientRect().top);
       const free = page - used - 5 * MM;                               // запас на округления
-      if (free >= 50 * MM) b.style.height = Math.floor(free / (5 * MM)) * 5 * MM + 'px';  // целое число клеток
+      const c = cellOf(b), border = b.offsetHeight - b.clientHeight;
+      if (free >= 50 * MM) b.style.height = Math.floor((free - border) / c) * c + border + 'px';  // целое число клеток
+      drawGrid(b);
     });
   }
   function fitWhenReady() {

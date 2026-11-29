@@ -32,7 +32,7 @@
 /* место под решение второй части: тетрадная клетка 5 мм (линии — svg из print.js). print.js растягивает её
    до низа страницы; высота ниже — если посчитать не удалось (узкий экран). У КИМ 25–26 больше места */
 .p2space { height: 9cm; margin-top: 2mm; border: .6pt solid #8C95A8; box-sizing: border-box; overflow: hidden; }
-.p2grid { display: block; stroke: #B4BCCB; stroke-width: .35; shape-rendering: crispEdges; }
+.p2grid { display: block; stroke: #B4BCCB; stroke-width: .35; }
 .p2space.big { height: 15cm; }
 .pid { font-size: 9pt; color: #555; }
 .ptask .rm { position: absolute; left: -9mm; top: 0; border: 0; background: none; color: #C5221F; font-size: 16px; cursor: pointer; }
