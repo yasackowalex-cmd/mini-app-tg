@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { hasHint, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2 } = window.taskRender;
+  const { hasHint, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2, examTrend, examRows, loadVariants, variantNo } = window.taskRender;
 
   // Экзамен, к которому готовится ученик (переключатель «ЕГЭ / ОГЭ» в шапке, решение владельца 05.11.2026):
   // банк, номера КИМ, темы и прогресс показываются только по нему. Выбор помнит браузер; ссылка с #exam=ОГЭ его ставит.
@@ -17,6 +17,12 @@
   })();
   const OGE = EXAM === 'ОГЭ';
   window.EXAM = EXAM;
+  // открыть приложение заново по другому экзамену (переключатель, ДЗ другого экзамена)
+  window.switchExam = ex => {
+    try { localStorage.setItem('examKind', ex); } catch (e) { /* без хранилища — по адресу */ }
+    history.replaceState(null, '', location.pathname + location.search + (ex === 'ОГЭ' ? '#exam=ОГЭ' : ''));
+    location.reload();
+  };
   const inExam = (t, ex) => t.exam === ex || t.exam === 'оба';
 
   const PAGE = 20;
@@ -227,6 +233,7 @@
       f.elements.a.classList.toggle('ok', ok);
       f.elements.a.classList.toggle('bad', !ok);
       saveAttempt(t, v, ok);
+      if (ok && window.skinFx) window.skinFx(out);   // эффект верного ответа из оформления ученика (skin.js)
       markCard(el, t);
       showGrade(el);
     });
@@ -493,7 +500,7 @@
   const balls = n => n % 10 === 1 && n % 100 !== 11 ? 'балл' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'балла' : 'баллов';
 
   // p — {task_id: {n, ok}}, log — журнал ответов [[task_id, 1|0, время]] от новых к старым или null
-  // ex — экзамен (по умолчанию выбранный); кабинет учителя считает по ЕГЭ
+  // ex — экзамен (по умолчанию выбранный); кабинет учителя передаёт экзамен ученика
   function kimStats(p, log, ex) {
     ex = ex || EXAM;
     const st = {}, kimOf = {};
@@ -525,6 +532,26 @@
     });
     return st;
   }
+
+  // Пробники ученика по выбранному экзамену, новые первыми: итоги с сервера (видны с любого устройства)
+  // и история в этом браузере (exam.js). Пробник ОГЭ — 22 задания. Старая функция на сервере не отдаёт
+  // состав задач: такие итоги узнаём по истории в браузере, неузнанные считаем пробниками ЕГЭ.
+  function examHistory() {
+    const loc = k => { try { return JSON.parse(localStorage.getItem(k)) || []; } catch (e) { return []; } };
+    const known = new Map(), out = new Map();
+    [['exams', 'ЕГЭ'], ['exams_oge', 'ОГЭ']].forEach(([k, ex]) => loc(k).forEach(e => {
+      const ts = Math.floor(e.date / 1000), x = { ts, score: e.score, p1: e.p1, p2: e.score - e.p1, graded: e.graded, v: e.n || variantNo(e.ids), ex };
+      known.set(ts, x);
+      if (ex === EXAM) out.set(ts, x);
+    }));
+    (window.tgExams || []).forEach(([ts, score, graded, p1, p2, ids]) => {
+      const k = known.get(ts), ex = ids && ids.length ? (ids.length === 22 ? 'ОГЭ' : 'ЕГЭ') : k ? k.ex : 'ЕГЭ';
+      if (ex !== EXAM) return;
+      out.set(ts, { ts, score, graded, p1: p1 ?? (k && k.p1), p2: p2 ?? (k && k.p2), v: (ids && ids.length ? variantNo(ids) : 0) || (k && k.v) || 0 });
+    });
+    return [...out.values()].sort((a, b) => b.ts - a.ts);
+  }
+  let variantsAsked = false;
 
   function renderProgress() {
     const box = $('progress');
@@ -565,6 +592,11 @@
         <ul class="tlist">${topicsHtml}</ul></details>`;
     }).join('');
 
+    // номера вариантов узнаём по exams/variants*.json — после загрузки рисуем ещё раз
+    if (!variantsAsked) { variantsAsked = true; loadVariants().then(renderProgress); }
+    const exs = examHistory();
+    const exHtml = exs.length ? `<h3 class="ph">Пробники</h3>${examTrend(exs, OGE)}
+      <details class="ex-more"><summary>История (${exs.length})</summary>${examRows(exs, OGE)}</details>` : '';
     $('progress-body').innerHTML = `
       <h3 class="ph">Готовность к ${EXAM}</h3>
       <div class="total"><div class="big-num">${score} из ${KIM_MAX} / ${OGE ? `«${ogeMark(score)}»` : `${testScore(score)} из 100`}</div></div>
@@ -572,6 +604,7 @@
       <div class="cnt">Освоено номеров: <b>${done.length}</b> из ${kims.length}</div>
       <div class="kgrid">${cells}</div>
       <p class="legend"><span class="kc done"></span> освоен <span class="kc stale"></span> пора повторить <span class="kc work"></span> в работе <span class="kc none"></span> не начат</p>
+      ${exHtml}
       <h3 class="ph">Банк задач</h3>
       <div class="cnt">Решено <b>${solved}</b> из ${bank.length} задач · ${pct(solved, bank.length)}%</div>
       ${bar(solved, bank.length)}
@@ -600,6 +633,9 @@
     ((window.tgHw && window.tgHw.mine) || []).forEach(hw => {
       const since = Date.parse(hw.created_at) / 1000 || 0;
       if (now - since > HW_FRESH_DAYS * 86400) return;
+      // в плане только ДЗ выбранного экзамена
+      const ex = window.taskRender.hwExam(hw.task_ids);
+      if (ex && ex !== EXAM) return;
       const L = window.lessonByHw ? window.lessonByHw(hw.task_ids) : null;
       const ids = L ? hw.task_ids : hw.task_ids.filter(id => byId[id]);
       // ДЗ из урока — общий прогресс с уроком: считаются все верные ответы, и до выдачи
@@ -656,11 +692,15 @@
     const done = plan.ids.filter(id => log.some(e => e[0] === id && e[1] && e[2] >= plan.start)).length, n = plan.ids.length;
     todayView = { title: 'План на сегодня', ids: plan.ids };
     todayHw = freshHws(log).slice(0, HW_LINES);
-    const hwLine = todayHw.map((h, i) => `<p class="tdhw"><span>ДЗ «${esc(h.title)}»: осталось ${h.left.length} из ${h.total}</span>${h.L
+    const hwLine = todayHw.map((h, i) => `<p class="tdhw"><span>${window.taskRender.examBadge(EXAM)} ДЗ «${esc(h.title)}»: осталось ${h.left.length} из ${h.total}</span>${h.L
       ? `<a class="btn" href="#lesson=${esc(h.L.id || h.L.topic)}">Открыть урок</a>` : `<button class="btn" type="button" data-today="hw" data-i="${i}">Открыть ДЗ</button>`}</p>`).join('');
     if (!n && !hwLine) { box.hidden = true; return; }
     box.hidden = false;
     const all = n && done >= n;
+    // для skin.js: крутка «Автомата дня» открывается, когда план выполнен (и остаётся, если потом взяли «Ещё 5 задач»)
+    if (all && !plan.full) { plan.full = true; planStore.set(plan); }
+    window.todayPlan = { done, n, all: !!(all || plan.full) };
+    document.dispatchEvent(new CustomEvent('today-plan'));
     box.innerHTML = `${window.achView ? window.achView.miniStreak() : ''}<h3 class="ph">План на сегодня</h3>${n ? `
       <div class="tdp"><span class="cnt">${all ? '<b class="okc">План на сегодня выполнен ✓</b>' : `Сделано <b>${done}</b> из ${n}`}</span>
         ${all ? '<button class="btn" type="button" data-today="more">Ещё 5 задач</button>' : '<button class="btn solid" type="button" data-today="plan">Решать</button>'}</div>
@@ -789,8 +829,9 @@
         }) };
     };
     // для teacher.js: готовность ученика по номерам КИМ тем же правилом, что в «Моём прогрессе»
-    window.bankStats = { kimStats: (p, log) => kimStats(p, log, 'ЕГЭ'), topics: topicsBy['ЕГЭ'], byId, KIM_MIN_SOLVED,
-      KIM_NEED: k => KIM_NEED(k, 'ЕГЭ'), KIM_MIN_ACC, KIM_WINDOW, KIM_STALE_DAYS };
+    // ex — экзамен ученика ('ЕГЭ' или 'ОГЭ', у 9 класса — ОГЭ), по умолчанию ЕГЭ
+    window.bankStats = { kimStats: (p, log, ex) => kimStats(p, log, ex || 'ЕГЭ'), topics: topicsBy['ЕГЭ'], topicsBy, byId, KIM_MIN_SOLVED,
+      KIM_NEED: (k, ex) => KIM_NEED(k, ex || 'ЕГЭ'), KIM_MIN_ACC, KIM_WINDOW, KIM_STALE_DAYS };
     // для hw.js: показать задачи ДЗ списком и узнать, решена ли задача
     window.bankView = {
       show(title, ids, plain) { view = { title, ids, plain }; apply(); $('viewbar').scrollIntoView({ behavior: 'smooth' }); },
@@ -824,9 +865,7 @@
       b.setAttribute('aria-pressed', String(b.dataset.exam === EXAM));
       b.addEventListener('click', () => {
         if (b.dataset.exam === EXAM) return;
-        try { localStorage.setItem('examKind', b.dataset.exam); } catch (e) { /* ничего */ }
-        location.hash = b.dataset.exam === 'ОГЭ' ? 'exam=ОГЭ' : '';
-        location.reload();
+        window.switchExam(b.dataset.exam);
       });
     });
     $('exam-title').textContent = EXAM;

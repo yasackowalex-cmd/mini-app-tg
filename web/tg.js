@@ -12,9 +12,10 @@
   // ссылка учителя на урок (t.me/<бот>?startapp=l_3-1-7_<код>, урок ОГЭ — l_oge-1-1-2_<код>) сразу открывает урок
   const lsp = ((tg.initDataUnsafe || {}).start_param || '').match(/^l_((?:oge-)?)(\d+(?:-\d+)*)(?:_[a-f0-9]{12})?$/);
   if (lsp) location.hash = '#lesson=' + lsp[1] + lsp[2].replace(/-/g, '.');
-  // Тёмную тему Телеграма не берём: чертежи нарисованы чёрным по белому.
-  if (tg.setHeaderColor) tg.setHeaderColor('#1B1F3B');
-  if (tg.setBackgroundColor) tg.setBackgroundColor('#F4F5F8');
+  // Тёмную тему Телеграма не берём: чертежи нарисованы чёрным по белому. Цвета шапки — из оформления ученика (skin.js).
+  const cs = getComputedStyle(document.documentElement);
+  if (tg.setHeaderColor) tg.setHeaderColor(cs.getPropertyValue('--dark').trim() || '#1B1F3B');
+  if (tg.setBackgroundColor) tg.setBackgroundColor(cs.getPropertyValue('--bg').trim() || '#F4F5F8');
   // Имя из initDataUnsafe не проверено подписью; годится только для приветствия.
   const user = tg.initDataUnsafe && tg.initDataUnsafe.user;
   const el = document.getElementById('hello');
@@ -95,6 +96,7 @@
     window.tgApi = api;
     window.tgTeacher = !!res.teacher;
     if (res.profile && !res.profile.last_name) askProfile();
+    if (res.profile && ogeByGrade(res.profile.grade)) return null;
     loadHomework();
     return api('progress');
   }).then(res => {
@@ -128,6 +130,8 @@
     window.tgExams = Array.isArray(res.exams) ? res.exams : null;
     // напоминания бота о серии: true/false, null — сервер их не умеет (миграция 012)
     window.tgRemind = typeof res.remind === 'boolean' ? res.remind : null;
+    // оформление и награды ученика (skin.js): объект, null — ещё ничего нет, undefined — сервер их не хранит (миграция 013)
+    window.tgSkin = 'skin' in res ? res.skin : undefined;
     document.dispatchEvent(new CustomEvent('tg-progress'));
   });
 
@@ -157,6 +161,20 @@
     document.dispatchEvent(new CustomEvent('tg-hw'));
   });
 
+  // Ученик 9 класса готовится к ОГЭ: если он сам ещё не выбирал экзамен
+  // переключателем, сайт открывается в режиме ОГЭ (банк, прогресс по 22 заданиям, пробники ОГЭ).
+  // true — страница перезагружается уже в режиме ОГЭ.
+  function ogeByGrade(grade) {
+    if (!/^\s*9(?!\d)/.test(grade || '')) return false;   // то же правило, что gradeExam в render.js
+    try {
+      if (localStorage.getItem('examKind')) return false;
+      localStorage.setItem('examKind', 'ОГЭ');
+    } catch (e) { return false; }
+    if (window.EXAM === 'ОГЭ') return false;
+    location.reload();
+    return true;
+  }
+
   // Анкета при первом входе: фамилия и класс, чтобы учитель видел, кто решает ДЗ.
   function askProfile() {
     const f = document.getElementById('profile');
@@ -172,6 +190,7 @@
         f.elements.save.disabled = false;
         if (!res) { msg.textContent = 'Не получилось сохранить, попробуйте ещё раз.'; return; }
         f.hidden = true;
+        ogeByGrade(grade);
       });
     });
   }

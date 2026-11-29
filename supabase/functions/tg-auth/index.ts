@@ -24,15 +24,19 @@
 //     балл учителя, максимум]], в teacher — p2: {tg_id: [...]} (без таблицы part2, миграция 008, — null).
 //   action "student_set" (учитель), tg_id, last_name, first_name, grade — исправить имя, фамилию и класс ученика.
 //   action "hw_create" принимает и tg_ids — ученики, которым ДЗ задано сразу (без ссылки), в ответе assigned — сколько;
+//     им бот присылает сообщение с кнопкой «Открыть ДЗ» (t.me/<бот>?startapp=hw_<код>), notified — скольким дошло
+//     (бот может писать только тем, кто его запускал и не заблокировал);
 //   action "my_group" (учитель), tg_id, grp — группа ученика (миграция 010), в teacher — groups: {tg_id: группа};
 //   action "report", task_id, text, answer — ученик сообщает об ошибке в задаче (не больше 20 за сутки);
 //     "report_resolve" (учитель), id, on — отметить исправленным; в teacher — reports (без таблицы reports, миграция 009, — null).
 //   action "ach_sync", ids — достижения ученика (считает сайт по журналу), сервер добавляет новые к сохранённым (миграция 011);
 //   action "nick_new" — другой псевдоним для рейтинга; action "rating" — общий рейтинг без ФИО, по псевдонимам:
 //     week — разные задачи, решённые верно за 7 дней, all — число достижений; учителя в рейтинг не входят.
-//     В progress — ach: [id, ...] (без миграции 011 — null), nick и exams: [[unix, первичный балл, вторая часть оценена]].
+//     В progress — ach: [id, ...] (без миграции 011 — null), nick и exams: [[unix, первичный балл, вторая часть оценена, часть 1, часть 2, [task_id…]]] (новые первыми).
 //   action "daily", task_id — задача дня: сколько учеников решали её сегодня (по Москве) и сколько верно с первой попытки;
 //   action "remind_set", on — включить или выключить напоминания бота о серии (миграция 012; в progress — remind, без неё null).
+//   action "skin_set", skin — оформление и награды ученика (считает сайт, web/skin.js; миграция 013). В progress — skin
+//     (без миграции 013 ключа skin в ответе нет), в рейтинге у строки пятым и шестым элементами — значок и рамка ника.
 //   Напоминания: запрос {"cron": "<секрет CRON_SECRET>"} без initData (его шлёт расписание в базе, notes/supabase/remind.sql)
 //     рассылает от бота сообщение тем, у кого идёт серия дней, а сегодня задач ещё не решено.
 //   Своим ученик становится и когда открывает ДЗ учителя. В кабинете (action "teacher") — mine: [tg_id] и invite: код ссылки.
@@ -119,7 +123,9 @@ async function pages(make: () => any, max = 200000): Promise<{ data: any[] | nul
 }
 
 // teachers — Telegram id учителей из секрета TEACHER_IDS (через запятую); secret — BOT_TOKEN, ключ для кодов ссылок.
-export async function route(body: any, user: TgUser, db: any, teachers: number[] = [], secret = ''): Promise<[number, unknown]> {
+// send — отправка сообщения от бота (в тестах её нет: тогда уведомлений о ДЗ не шлём).
+export type Send = (id: number, text: string, button: { text: string; url?: string; web_app?: { url: string } }) => Promise<boolean>;
+export async function route(body: any, user: TgUser, db: any, teachers: number[] = [], secret = '', send?: Send): Promise<[number, unknown]> {
   const action = body.action || 'login';
   const isTeacher = teachers.includes(user.id);
 
@@ -185,12 +191,19 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     // достижения и псевдоним (миграция 011; без неё — null) и итоги пробников (для достижений за пробники)
     const { data: me, error: me_e } = await db.from('users').select('ach, nick').eq('tg_id', user.id).maybeSingle();
     const ach = me_e ? null : (me?.ach ?? []), nick = me_e ? null : (me?.nick ?? null);
-    const { data: exr, error: ex_e } = await db.from('exams').select('finished_at, score, graded').eq('tg_id', user.id).limit(1000);
-    const exams = ex_e ? null : (exr ?? []).map((r: any) => [Math.floor(Date.parse(r.finished_at) / 1000) || 0, r.score, r.graded]);
+    const { data: exr, error: ex_e } = await db.from('exams').select('finished_at, score, graded, p1, p2, task_ids').eq('tg_id', user.id)
+      .order('finished_at', { ascending: false }).limit(1000);
+    // состав задач нужен сайту, чтобы отличить пробник ОГЭ (22 задания) от ЕГЭ и узнать номер варианта
+    const exams = ex_e ? null : (exr ?? []).map((r: any) => [Math.floor(Date.parse(r.finished_at) / 1000) || 0, r.score, r.graded,
+      r.p1, r.p2, r.task_ids ?? []]);
     // напоминания бота о серии (миграция 012); без неё — null, и сайт выключатель не показывает
     const { data: rm, error: rm_e } = await db.from('users').select('remind').eq('tg_id', user.id).maybeSingle();
     const remind = rm_e ? null : rm?.remind !== false;
-    return [200, { ok: true, tasks, log, fav, reveals, p2, ach, nick, exams, remind }];
+    // оформление и награды (миграция 013); без неё ключа skin в ответе нет, и сайт хранит их только в браузере
+    const { data: sk, error: sk_e } = await db.from('users').select('skin').eq('tg_id', user.id).maybeSingle();
+    const out: Record<string, unknown> = { ok: true, tasks, log, fav, reveals, p2, ach, nick, exams, remind };
+    if (!sk_e) out.skin = sk?.skin ?? null;
+    return [200, out];
   }
 
   if (action === 'p2_submit') {
@@ -292,6 +305,13 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
         if (e3) return [500, { ok: false, error: 'db' }];
       }
       assigned = rows.length;
+      // уведомление в боте с кнопкой, которая открывает это ДЗ; notified — сколько сообщений дошло
+      if (send && rows.length) {
+        const text = `📚 Новое домашнее задание: «${title}», задач: ${task_ids.length}.`;
+        const btn = { text: 'Открыть ДЗ', url: `https://t.me/${BOT}?startapp=hw_${id}` };
+        const notified = await sendAll(rows.map((r: any) => r.tg_id), to => send(to, text, btn));
+        return [200, { ok: true, hw: { id, title, task_ids }, assigned, notified }];
+      }
     }
     return [200, { ok: true, hw: { id, title, task_ids }, assigned }];
   }
@@ -444,6 +464,14 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     return [200, { ok: true, ach }];
   }
 
+  if (action === 'skin_set') {
+    const skin = body.skin;
+    if (!skin || typeof skin !== 'object' || Array.isArray(skin) || JSON.stringify(skin).length > 8000) return [400, { ok: false, error: 'bad request' }];
+    const { error } = await db.from('users').update({ skin }).eq('tg_id', user.id);
+    if (error) return [500, { ok: false, error: 'db' }];
+    return [200, { ok: true }];
+  }
+
   if (action === 'remind_set') {
     if (typeof body.on !== 'boolean') return [400, { ok: false, error: 'bad request' }];
     const { error } = await db.from('users').update({ remind: body.on }).eq('tg_id', user.id);
@@ -482,6 +510,10 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const week: Record<string, Set<string>> = {};
     for (const r of at ?? []) (week[r.tg_id] ??= new Set()).add(r.task_id);
     const TOP = 30;
+    // значок и рамка ника (миграция 013); без неё строки рейтинга без них
+    const skins: Record<string, any> = {};
+    const sk = await db.from('users').select('tg_id, skin').not('skin', 'is', null).limit(5000);
+    if (!sk.error) for (const u of sk.data ?? []) skins[u.tg_id] = (u.skin as any)?.e ?? {};
     const table = async (val: (u: any) => number) => {
       const rows = people.map((u: any) => ({ u, v: val(u) })).filter(x => x.v > 0)
         .sort((a, b) => b.v - a.v || Number(a.u.tg_id) - Number(b.u.tg_id));
@@ -491,7 +523,11 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
       const meI = rows.findIndex(x => Number(x.u.tg_id) === user.id);
       const shown = rows.slice(0, TOP).concat(meI >= TOP ? [rows[meI]] : []);
       for (const x of shown) if (!x.u.nick) x.u.nick = await newNick(db, Number(x.u.tg_id));
-      return shown.map((x: any) => [x.place, x.u.nick || 'Ученик', x.v, Number(x.u.tg_id) === user.id ? 1 : 0]);
+      return shown.map((x: any) => {
+        const e = skins[x.u.tg_id] || {};
+        return [x.place, x.u.nick || 'Ученик', x.v, Number(x.u.tg_id) === user.id ? 1 : 0,
+          typeof e.badge === 'string' ? e.badge.slice(0, 40) : null, typeof e.frame === 'string' ? e.frame.slice(0, 40) : null];
+      });
     };
     const weekT = await table(u => (week[u.tg_id] ?? new Set()).size);
     const allT = await table(u => (u.ach ?? []).length);
@@ -642,6 +678,7 @@ export function streakOf(days: number[], today: number): { cur: number; today: b
 }
 const daysWord = (n: number) => n % 10 === 1 && n % 100 !== 11 ? 'день' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'дня' : 'дней';
 const APP_URL = ORIGIN + '/mini-app-tg/';
+const BOT = 'physics_is_phun_bot';
 // send(tg_id, текст) отправляет сообщение от бота; возвращает число отправленных
 export async function remind(db: any, teachers: number[], send: (id: number, text: string) => Promise<boolean>, now = Date.now() / 1000): Promise<[number, unknown]> {
   const { data: us, error } = await db.from('users').select('tg_id, remind').limit(5000);
@@ -666,6 +703,24 @@ export async function remind(db: any, teachers: number[], send: (id: number, tex
   }
   return [200, { ok: true, due, sent }];
 }
+
+// Рассылка пачками по 20 (Телеграм пропускает около 30 сообщений в секунду); ответ — сколько сообщений дошло.
+export async function sendAll(ids: number[], one: (id: number) => Promise<boolean>): Promise<number> {
+  let ok = 0;
+  for (let i = 0; i < ids.length; i += 20) {
+    const res = await Promise.all(ids.slice(i, i + 20).map(id => one(id).catch(() => false)));
+    ok += res.filter(Boolean).length;
+    if (i + 20 < ids.length) await new Promise(r => setTimeout(r, 1000));
+  }
+  return ok;
+}
+
+// Сообщение от бота с одной кнопкой под ним. Кто не запускал бота или заблокировал его, Телеграм отвечает 403 — тогда false.
+const botSend = (token: string): Send => (id, text, button) => !token ? Promise.resolve(false) :
+  fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: id, text, reply_markup: { inline_keyboard: [[button]] } }),
+  }).then(r => r.ok).catch(() => false);
 
 // Ученик становится «своим» для учителя. Повторная запись ничего не меняет (источник остаётся первым).
 async function addMine(db: any, teacher_id: number, tg_id: number, source: string): Promise<boolean> {
@@ -694,10 +749,8 @@ if (D) D.serve(async (req: Request) => {
     const db = createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
     const teachers = String(D.env.get('TEACHER_IDS') ?? '').split(',').map(Number).filter(Boolean);
     // кнопка под сообщением открывает приложение; кто не запускал бота или заблокировал его — пропускаем
-    const send = (id: number, text: string) => fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: id, text, reply_markup: { inline_keyboard: [[{ text: 'Решить задачу', web_app: { url: APP_URL } }]] } }),
-    }).then(r => r.ok).catch(() => false);
+    const bs = botSend(token);
+    const send = (id: number, text: string) => bs(id, text, { text: 'Решить задачу', web_app: { url: APP_URL } });
     const [status, res] = await remind(db, teachers, send);
     return json(res, status);
   }
@@ -707,6 +760,6 @@ if (D) D.serve(async (req: Request) => {
   const { createClient } = await import('npm:@supabase/supabase-js@2');
   const db = createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
   const teachers = String(D.env.get('TEACHER_IDS') ?? '').split(',').map(Number).filter(Boolean);
-  const [status, res] = await route(body, user, db, teachers, D.env.get('BOT_TOKEN') ?? '');
+  const [status, res] = await route(body, user, db, teachers, D.env.get('BOT_TOKEN') ?? '', botSend(D.env.get('BOT_TOKEN') ?? ''));
   return json(res, status);
 });
