@@ -35,14 +35,14 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
 
 ```latex
 \begin{tikzpicture}[scale=1.0, every node/.style={font=\small}]
-  \draw[dashed, brandSecondary!55] (0,3.2) -- (0,-0.3);
   \draw[thick, fill=brandSecondary!8] (0,3) -- (-1.6,0) -- (1.6,0) -- cycle;
+  \draw[dashed, brandSecondary] (0,3.3) -- (0,-0.35);
   \draw (0,2.4) arc (-90:-118:0.6); \node at (-0.17,2.12) {$\alpha$};
-  \draw[thick, fill=brandSecondary!45, rotate around={-28.07:(0.8,1.5)}] (0.72,1.5) rectangle (0.98,1.72);
-  \draw[Fvec] (0.9,1.62) -- (0.9,0.55) node[below] {$m\vec g$};
-  \draw[Fvec] (0.9,1.62) -- ++(0.882*1.1,0.471*1.1) node[right] {$\vec N$};
-  \draw[Fvec] (0.9,1.62) -- ++(-0.471*0.9,0.882*0.9) node[above] {$\vec F_{\text{тр}}$};
-  \draw[vvec] (0.75,1.0) -- (-0.05,1.0) node[left] {$\vec a$};
+  \draw[thick, fill=brandSecondary!45] (0.706,1.676) -- (0.894,1.324) -- (1.070,1.418) -- (0.882,1.770) -- cycle;
+  \draw[Fvec] (0.888,1.547) -- (0.888,0.5) node[below] {$m\vec g$};
+  \draw[Fvec] (0.888,1.547) -- ++(0.882*1.1,0.471*1.1) node[right] {$\vec N$};
+  \draw[Fvec] (0.888,1.547) -- ++(-0.471*0.9,0.882*0.9) node[above] {$\vec F_{\text{тр}}$};
+  \draw[vvec] (0.7,1.0) -- (-0.1,1.0) node[left] {$\vec a$};
 \end{tikzpicture}
 ```
 
