@@ -84,7 +84,7 @@ CHOICE_RE = re.compile(r'соответстви|выбер|цифры в отв�
 def check_mode(t):
     """Как сайт проверяет ответ ученика: number — число, seq — цифры по порядку,
     set — цифры в любом порядке («выберите верные утверждения», КИМ 20), pm — значение и погрешность
-    (КИМ 19, ответ «4,4 ± 0,2»), none — только показать ответ."""
+    (КИМ 19, ответ «4,4 ± 0,2»), word — слово («вправо», «к наблюдателю»), none — только показать ответ."""
     a = str(t.get('answer', '')).strip()
     if re.fullmatch(r'\d+(?:[.,]\d+)?\s*±\s*\d+(?:[.,]\d+)?', a):
         return 'pm'
@@ -97,6 +97,8 @@ def check_mode(t):
         return 'seq'
     if re.fullmatch(r'[-−]?\d+(?:[.,]\d+)?(?:·10[⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?', a):
         return 'number'
+    if str(t.get('kim')).isdigit() and int(t['kim']) <= 20 and re.fullmatch(r'[а-яё]+(?: [а-яё]+)*', a):
+        return 'word'
     return 'none'
 
 

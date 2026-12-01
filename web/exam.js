@@ -143,9 +143,9 @@
   function taskForm(t) {
     if (t.check === 'none') return '<p class="muted small">Ответ здесь не вводится: запишите полное решение на листе.</p>';
     const v = esc(exam.answers[t.id] || '');
-    const ph = { number: 'число', pm: 'x ± Δx' }[t.check] || 'цифры';
+    const ph = { number: 'число', pm: 'x ± Δx', word: 'слово' }[t.check] || 'цифры';
     return `<div class="try"><label>Ответ: <input data-id="${esc(t.id)}" value="${v}" autocomplete="off"
-      inputmode="${t.check === 'number' || t.check === 'pm' ? 'text' : 'numeric'}" placeholder="${ph}"></label>
+      inputmode="${t.check === 'number' || t.check === 'pm' || t.check === 'word' ? 'text' : 'numeric'}" placeholder="${ph}"></label>
       ${t.unit ? `<span class="unit">${esc(t.unit)}</span>` : ''}</div>
       ${t.kim > P1_LAST ? '<p class="muted small">Полное решение запишите на листе, сюда — только итоговый ответ.</p>' : ''}`;
   }
