@@ -43,14 +43,11 @@
 <use x='70.368625' y='9.842576' xlink:href='#g1-255'/>
 <use x='74.954471' y='9.842576' xlink:href='#g1-240'/>
 </g>
-<path d='M-38.3125-49.68752L-11.1406-22.51562' stroke='#06f' fill='none' stroke-width='.79701' stroke-miterlimit='10'/>
-<path d='M-9.347694-20.722672L-10.882853-24.132829L-11.000038-22.375016L-12.757849-22.261737Z' fill='#06f'/>
-<path d='M-9.347694-20.722672L-10.882853-24.132829L-11.000038-22.375016L-12.757849-22.261737Z' stroke='#06f' fill='none' stroke-width='.797002' stroke-miterlimit='10'/>
-<path d='M-8.5469-19.92192L21.21875 9.84375' stroke='#06f' fill='none' stroke-width='.79701' stroke-miterlimit='10'/>
-<path d='M21.21875 9.84375L48.3906-17.32812' stroke='#06f' fill='none' stroke-width='.79701' stroke-miterlimit='10'/>
-<path d='M50.179707-19.117187L46.769548-17.58203L48.531266-17.468746L48.644551-15.71093Z' fill='#06f'/>
-<path d='M50.179707-19.117187L46.769548-17.58203L48.531266-17.468746L48.644551-15.71093Z' stroke='#06f' fill='none' stroke-width='.797002' stroke-miterlimit='10'/>
-<path d='M50.9805-19.92192L80.7461-49.68752' stroke='#06f' fill='none' stroke-width='.79701' stroke-miterlimit='10'/>
+<path d='M-38.3125-49.68752L21.21875 9.84375L80.7461-49.68752' stroke='#06f' fill='none' stroke-width='.79701' stroke-miterlimit='10'/>
+<path d='M-9.38672-20.761699L-10.921879-24.171856L-11.035159-22.414045L-12.796882-22.296853Z' fill='#06f'/>
+<path d='M-9.38672-20.761699L-10.921879-24.171856L-11.035159-22.414045L-12.796882-22.296853Z' stroke='#06f' fill='none' stroke-width='.797002' stroke-miterlimit='10'/>
+<path d='M50.140665-19.082051L46.734411-17.54299L48.492226-17.429706L48.605511-15.67189Z' fill='#06f'/>
+<path d='M50.140665-19.082051L46.734411-17.54299L48.492226-17.429706L48.605511-15.67189Z' stroke='#06f' fill='none' stroke-width='.797002' stroke-miterlimit='10'/>
 <path d='M21.21875-21.33982C12.94922-21.33982 5.0156-18.05472-.832-12.20702' stroke='#ff6b35' fill='none' stroke-width='.79701' stroke-miterlimit='10'/>
 <g fill='#ff6b35' transform='matrix(1 0 0 1 -14.62509 -34.56808)'>
 <use x='21.217766' y='9.842576' xlink:href='#g0-11'/>
