@@ -85,6 +85,10 @@
       const a = pair(input), b = pair(t.answer);
       return a.length === 2 && a.every((v, i) => Math.abs(v - b[i]) <= 1e-9 * Math.max(1, Math.abs(b[i])));
     }
+    if (t.check === 'word') {
+      const w = x => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-я]+/g, ' ').trim();
+      return w(input) === w(t.answer);
+    }
     if (t.check === 'number') {
       const a = toNum(input), b = toNum(t.answer);
       return !isNaN(a) && Math.abs(a - b) <= 1e-9 * (b === 0 ? 1 : Math.abs(b));
