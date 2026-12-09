@@ -194,7 +194,7 @@
     if (i >= 0) hist[i] = e; else hist.unshift(e);
     store.set(K_HIST, hist.slice(0, 30));
     // в Телеграме итог уходит учителю (кабинет, вид «Пробники»); повторная запись обновляет тот же пробник
-    if (window.tgApi) window.tgQueue('exam_save', { started: exam.started, finished: exam.finished, task_ids: exam.ids,
+    if (window.tgQueue) window.tgQueue('exam_save', { started: exam.started, finished: exam.finished, task_ids: exam.ids,
       p1: s.p1, p2: s.p2, graded: s.graded === s.p2n });
   }
 
@@ -275,7 +275,7 @@
       save();
       // ответ и самооценка — учителю на проверку (кабинет, «2 часть на проверку»)
       const t = tasks().find(x => x.id === art.dataset.id);
-      if (window.tgApi && t) {
+      if (window.tgQueue && t) {
         const a = String(exam.answers[t.id] || '').trim() || '—';
         window.tgQueue('p2_submit', { task_id: t.id, answer: a + ' (пробник)', max: PTS[t.kim] });
         window.tgQueue('p2_self', { task_id: t.id, score: +gb.dataset.grade });
