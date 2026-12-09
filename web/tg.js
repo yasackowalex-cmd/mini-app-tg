@@ -40,27 +40,47 @@
   const qGet = () => { try { const v = JSON.parse(localStorage.getItem(QKEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
   const qSet = v => { try { localStorage.setItem(QKEY, JSON.stringify(v.slice(-500))); } catch (e) { /* хранилище недоступно */ } };
   let mem = qGet(), flushing = false, stale = false, timer = null, ready = false;   // ready: прогресс загружен (иначе ответ мог бы посчитаться дважды)
-  const send = (action, extra) => fetch(AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ initData: tg.initData, action, ...extra }) })
-    .then(r => r.status).catch(() => 0);
-  function flush() {
+  // keepalive: запрос доходит, даже если ученик закрыл приложение сразу после ответа;
+  // таймаут: на плохой сети fetch может висеть минутами, и очередь стояла бы всё это время
+  const send = (action, extra) => {
+    const ctl = window.AbortController ? new AbortController() : null;
+    const to = ctl && setTimeout(() => ctl.abort(), 15000);
+    const body = JSON.stringify({ initData: tg.initData, action, ...extra });
+    return fetch(AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+      keepalive: body.length < 60000, signal: ctl ? ctl.signal : undefined })
+      .then(r => r.status).catch(() => 0).finally(() => clearTimeout(to));
+  };
+  // Записи уходят по одной, по порядку. Неудача одной записи не держит остальные (раньше одна
+  // «застрявшая» запись останавливала всю очередь); порядок соблюдается только внутри одной задачи
+  // (балл 2 части уходит после сданного ответа).
+  async function flush() {
     if (flushing || stale || !ready || !window.tgApi || !mem.length) return;
     flushing = true;
-    const it = mem[0];
-    send(it.a, it.p).then(st => {
-      flushing = false;
-      // 2xx — записано; 400 — запись испорчена, повторять бесполезно
-      if ((st >= 200 && st < 300) || st === 400) { mem = mem.filter(x => x !== it); qSet(mem); flush(); return; }
+    const blocked = new Set();
+    let failed = false;
+    for (const it of mem.slice()) {
+      const key = it.p && it.p.task_id;
+      if (key && blocked.has(key)) continue;
+      const st = await send(it.a, it.p);
+      // 2xx — записано; 400/403/404 — запись испорчена или уже не нужна, повторять бесполезно
+      if ((st >= 200 && st < 300) || st === 400 || st === 403 || st === 404) { mem = mem.filter(x => x !== it); qSet(mem); continue; }
       // 401: данные входа Телеграма устарели (приложение долго было открыто) — нужен перезапуск
-      if (st === 401) { stale = true; staleNote(); return; }
-      if (!timer) timer = setTimeout(() => { timer = null; flush(); }, 20000);
-    });
+      if (st === 401) { stale = true; staleNote(); break; }
+      failed = true;
+      if (key) blocked.add(key);
+    }
+    flushing = false;
+    if (stale) return;
+    if (failed) { if (!timer) timer = setTimeout(() => { timer = null; flush(); }, 20000); }
+    else if (mem.length) flush();   // пока шла отправка, добавились новые записи
   }
   function staleNote() {
     if (!el) return;
-    el.innerHTML = 'Ответы сейчас не сохраняются: Телеграм передал устаревшие данные входа. Закройте мини-приложение полностью и откройте снова из бота — решённые задачи сохранятся.';
+    el.innerHTML = 'Ответы сейчас не сохраняются: приложение открыто слишком давно. Закройте его полностью и откройте снова из бота, ответы не пропадут и сохранятся при следующем входе. <button type="button" class="btn">Закрыть приложение</button>';
     el.classList.add('login-fail');
     el.hidden = false;
+    const b = el.querySelector('button');
+    if (b) b.onclick = () => tg.close();
   }
   window.tgQueue = (a, p) => { mem.push({ a, p, t: Math.floor(Date.now() / 1000) }); qSet(mem); flush(); };
   // ещё не отправленные записи: при загрузке прогресса их добавляем к ответу сервера
@@ -124,6 +144,11 @@
     // ответы на 2 часть: {task_id: {a: ответ, self, teacher, max}}; null — сервер их не хранит (нет таблицы part2)
     window.tgP2 = Array.isArray(res.p2)
       ? Object.fromEntries(res.p2.map(([id, a, self, teacher, max]) => [id, { a, self, teacher, max }])) : null;
+    if (window.tgP2) for (const it of mem) {
+      const id = it.p && it.p.task_id;
+      if (it.a === 'p2_submit') window.tgP2[id] = { a: String(it.p.answer || '').trim().slice(0, 2000), self: null, teacher: null, max: it.p.max };
+      else if (it.a === 'p2_self' && window.tgP2[id]) window.tgP2[id].self = it.p.score;
+    }
     // достижения, сохранённые на сервере (null — сервер их не хранит, миграция 011), псевдоним в рейтинге и итоги пробников
     window.tgAch = Array.isArray(res.ach) ? res.ach : null;
     window.tgNick = res.nick || null;

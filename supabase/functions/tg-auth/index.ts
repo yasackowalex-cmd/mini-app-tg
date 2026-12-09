@@ -61,7 +61,9 @@ const hex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, '0'
 export type TgUser = { id: number; first_name?: string };
 
 // Возвращает пользователя, если подпись верна и данные не старше maxAgeSec; иначе null.
-export async function verifyInitData(initData: string, botToken: string, maxAgeSec = 86400, now = Date.now() / 1000): Promise<TgUser | null> {
+// 7 суток, а не сутки: Телеграм держит свёрнутое мини-приложение с данными входа от момента открытия,
+// и через сутки ответы ученика переставали сохраняться.
+export async function verifyInitData(initData: string, botToken: string, maxAgeSec = 7 * 86400, now = Date.now() / 1000): Promise<TgUser | null> {
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
   if (!hash) return null;
