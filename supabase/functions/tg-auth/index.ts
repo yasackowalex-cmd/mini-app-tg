@@ -11,10 +11,11 @@
 //     и открытые подсказки и ответы каждого (rlogs: {tg_id: [[task_id, вид, unix-время], ...]}, без таблицы reveals — null);
 //   action "exam_save", started, finished (мс), task_ids, p1, p2, graded — итог пробного варианта ЕГЭ.
 // Учителя — секрет TEACHER_IDS (Telegram id через запятую).
-//   action "attempt", task_id, answer, correct — записать попытку;
+//   action "attempt", task_id, answer, correct, at — записать попытку (at — unix-время ответа на телефоне:
+//     ответ мог полежать в очереди без связи; берётся, если не старше недели);
 //   action "progress" — {"ok": true, "tasks": {"<task_id>": {"n": попыток, "ok": верных}},
 //     "log": [[task_id, 1|0 (верно), unix-время], ...] от новых к старым, "fav": [task_id, ...] избранное, новые первыми};
-//   action "reveal", task_id, kind ("hint" | "answer") — ученик открыл подсказку или ответ (в progress — reveals: [[task_id, kind, unix]]);
+//   action "reveal", task_id, kind ("hint" | "answer"), at — ученик открыл подсказку или ответ (в progress — reveals: [[task_id, kind, unix]]);
 //   action "fav_set", task_id, on — добавить задачу в избранное (on: true) или убрать (on: false).
 //   action "join", code — ученик открыл личную ссылку учителя t.me/<бот>?startapp=t_<код>: он становится «его учеником»;
 //   action "my_set" (учитель), tg_id, on — отметить ученика своим или убрать из своих.
@@ -99,6 +100,11 @@ function hwCode(): string {
   const b = crypto.getRandomValues(new Uint8Array(8));
   return Array.from(b, x => HW_ABC[x % HW_ABC.length]).join('');
 }
+// Время из очереди сайта (unix, секунды): ответ дан без связи и дошёл позже. Не старше недели и не из будущего, иначе — сейчас.
+export const whenAt = (at: unknown, now = Date.now()): string => {
+  const ms = Number(at) * 1000;
+  return Number.isFinite(ms) && ms > now - 7 * 864e5 && ms <= now + 60e3 ? new Date(ms).toISOString() : new Date(now).toISOString();
+};
 const cleanIds = (a: unknown): string[] | null =>
   Array.isArray(a) && a.length >= 1 && a.length <= 60 && a.every(x => typeof x === 'string' && x.length > 0 && x.length <= 100)
     ? [...new Set(a as string[])] : null;
@@ -159,7 +165,7 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const task_id = String(body.task_id || '').slice(0, 100);
     const answer = String(body.answer ?? '').slice(0, 200);
     if (!task_id || typeof body.correct !== 'boolean') return [400, { ok: false, error: 'bad request' }];
-    const { error } = await db.from('attempts').insert({ tg_id: user.id, task_id, answer, correct: body.correct });
+    const { error } = await db.from('attempts').insert({ tg_id: user.id, task_id, answer, correct: body.correct, created_at: whenAt(body.at) });
     if (error) return [500, { ok: false, error: 'db' }];
     return [200, { ok: true }];
   }
@@ -246,7 +252,7 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
   if (action === 'reveal') {
     const task_id = String(body.task_id || '').slice(0, 100);
     if (!task_id || !['hint', 'answer'].includes(body.kind)) return [400, { ok: false, error: 'bad request' }];
-    const { error } = await db.from('reveals').insert({ tg_id: user.id, task_id, kind: body.kind });
+    const { error } = await db.from('reveals').insert({ tg_id: user.id, task_id, kind: body.kind, created_at: whenAt(body.at) });
     if (error) return [500, { ok: false, error: 'db' }];
     return [200, { ok: true }];
   }
@@ -729,6 +735,8 @@ async function addMine(db: any, teacher_id: number, tg_id: number, source: strin
   return !error;
 }
 
+const LONG_AGE = 7 * 86400;
+
 // В Node (тесты) Deno нет: там файл только отдаёт verifyInitData и route.
 const D = (globalThis as any).Deno;
 if (D) D.serve(async (req: Request) => {
@@ -754,12 +762,16 @@ if (D) D.serve(async (req: Request) => {
     const [status, res] = await remind(db, teachers, send);
     return json(res, status);
   }
-  const user = await verifyInitData(String(body?.initData || ''), D.env.get('BOT_TOKEN') ?? '');
+  // Данные входа Телеграма принимаем до 7 дней: мини-приложение часто днями висит свёрнутым, и раньше через сутки
+  // ответы учеников переставали доходить (401). Права учителя — только по свежим данным (не старше суток).
+  const initData = String(body?.initData || '');
+  const user = await verifyInitData(initData, D.env.get('BOT_TOKEN') ?? '', LONG_AGE);
   if (!user) return json({ ok: false, error: 'unauthorized' }, 401);
+  const fresh = Date.now() / 1000 - Number(new URLSearchParams(initData).get('auth_date')) <= 86400;
 
   const { createClient } = await import('npm:@supabase/supabase-js@2');
   const db = createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-  const teachers = String(D.env.get('TEACHER_IDS') ?? '').split(',').map(Number).filter(Boolean);
+  const teachers = fresh ? String(D.env.get('TEACHER_IDS') ?? '').split(',').map(Number).filter(Boolean) : [];
   const [status, res] = await route(body, user, db, teachers, D.env.get('BOT_TOKEN') ?? '', botSend(D.env.get('BOT_TOKEN') ?? ''));
   return json(res, status);
 });

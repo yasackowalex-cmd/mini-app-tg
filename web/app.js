@@ -273,7 +273,7 @@
       const f = el.querySelector('form.try'), v = (f && f.elements.a.value.trim()) || '—';
       (p2Of(t) ? Promise.resolve() : submitP2(el, t, v)).then(() => {
         window.tgP2[t.id].self = g;
-        window.tgApi('p2_self', { task_id: t.id, score: g });
+        window.tgQueue('p2_self', { task_id: t.id, score: g });
         markGrade(el, t);
         markP2(el, t);
       });
@@ -306,7 +306,9 @@
     window.tgP2[t.id] = { a: v.trim().slice(0, 2000), self: null, teacher: null, max: selfMax(t) };
     el.querySelectorAll('[data-grade]').forEach(x => x.setAttribute('aria-pressed', 'false'));
     markP2(el, t);
-    return window.tgApi('p2_submit', { task_id: t.id, answer: v, max: selfMax(t) });
+    // через очередь (tg.js): дойдёт, даже если сейчас нет связи; балл (p2_self) уйдёт после ответа
+    window.tgQueue('p2_submit', { task_id: t.id, answer: v, max: selfMax(t) });
+    return Promise.resolve();
   }
   // сданный ответ в поле и балл учителя под задачей
   function markP2(el, t) {

@@ -31,42 +31,100 @@
       .then(res => res && res.ok ? res : null)
       .catch(() => null);
 
-  // Очередь ответов и подсказок (attempt, reveal): запись сначала ложится в localStorage, потом уходит
-  // на сервер. Если сети нет, вход ещё не завершён или сервер не ответил, запись остаётся и уходит
-  // при следующей возможности (повтор раз в 20 с, при возврате в приложение, при следующем открытии).
-  // Раньше ответ, данный до окончания входа или при обрыве связи, терялся молча.
+  // Очередь записей ученика (ответы, подсказки, 2 часть, итоги пробников): запись сначала ложится
+  // в localStorage, потом уходит на сервер. Если сети нет, вход ещё не завершён или сервер не ответил,
+  // запись остаётся и уходит позже (повторы с паузой 5 с … 1 мин, при появлении сети, при возврате
+  // в приложение, при следующем открытии). Пока что-то не отправлено, в шапке видна плашка «⏳ Не отправлено: N».
+  // Неудачная запись не задерживает остальные (раньше одна запись с ошибкой сервера держала всю очередь).
   const uid = (tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || 0;
   const QKEY = 'tgOutbox:' + uid;
-  const qGet = () => { try { const v = JSON.parse(localStorage.getItem(QKEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
-  const qSet = v => { try { localStorage.setItem(QKEY, JSON.stringify(v.slice(-500))); } catch (e) { /* хранилище недоступно */ } };
-  let mem = qGet(), flushing = false, stale = false, timer = null, ready = false;   // ready: прогресс загружен (иначе ответ мог бы посчитаться дважды)
-  const send = (action, extra) => fetch(AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ initData: tg.initData, action, ...extra }) })
-    .then(r => r.status).catch(() => 0);
-  function flush() {
-    if (flushing || stale || !ready || !window.tgApi || !mem.length) return;
+  const qGet = () => { try { const v = JSON.parse(localStorage.getItem(QKEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return null; } };
+  // Хранилище перечитываем перед каждой правкой: его могла изменить другая страница (index.html / exam.html).
+  let mem = (qGet() || []).map(x => (x.k ? x : { ...x, k: Math.random().toString(36).slice(2) }));
+  const qEdit = fn => {
+    const cur = qGet();
+    mem = fn(cur || mem).slice(-1000);
+    try { localStorage.setItem(QKEY, JSON.stringify(mem)); } catch (e) { /* хранилище недоступно: держим в памяти */ }
+  };
+  qEdit(v => v.map(x => (x.k ? x : { ...x, k: Math.random().toString(36).slice(2) })));
+  let flushing = false, stale = false, timer = null, ready = false, fails = 0;   // ready: прогресс загружен (иначе ответ мог бы посчитаться дважды)
+  // ответ сервера: код HTTP; 0 — нет связи или сервер не ответил за 20 с
+  const send = (action, extra) => {
+    const ac = window.AbortController ? new AbortController() : null;
+    const to = ac && setTimeout(() => ac.abort(), 20000);
+    return fetch(AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ac ? ac.signal : undefined,
+      body: JSON.stringify({ initData: tg.initData, action, ...extra }) })
+      .then(r => r.status).catch(() => 0).then(st => { if (to) clearTimeout(to); return st; });
+  };
+  const later = () => {
+    if (timer) return;
+    const wait = Math.min(60000, 5000 * 2 ** Math.min(fails, 4));   // 5, 10, 20, 40, 60 с
+    timer = setTimeout(() => { timer = null; flush(); }, wait);
+  };
+  // Отправить всё по порядку. Связи нет — ждём и пробуем снова. Сервер ответил ошибкой — запись остаётся
+  // в очереди, а следующие идут дальше (кроме записей той же задачи: «сдать ответ» должен дойти раньше балла).
+  async function flush() {
+    if (flushing || stale || !ready || !window.tgApi) { showQ(); return; }
     flushing = true;
-    const it = mem[0];
-    send(it.a, it.p).then(st => {
-      flushing = false;
-      // 2xx — записано; 400 — запись испорчена, повторять бесполезно
-      if ((st >= 200 && st < 300) || st === 400) { mem = mem.filter(x => x !== it); qSet(mem); flush(); return; }
-      // 401: данные входа Телеграма устарели (приложение долго было открыто) — нужен перезапуск
-      if (st === 401) { stale = true; staleNote(); return; }
-      if (!timer) timer = setTimeout(() => { timer = null; flush(); }, 20000);
-    });
+    const skip = new Set();
+    let ok = true;
+    for (const it of mem.slice()) {
+      const id = it.p && it.p.task_id;
+      if (id && skip.has(id)) continue;
+      const st = await send(it.a, { ...it.p, at: it.t });
+      // 2xx — записано; 400 — запись испорчена, 404 — нечего обновлять: повторять бесполезно
+      if ((st >= 200 && st < 300) || st === 400 || st === 404) { qEdit(v => v.filter(x => x.k !== it.k)); continue; }
+      ok = false;
+      // 401: данные входа Телеграма устарели (приложение больше недели не перезапускали) — нужен перезапуск
+      if (st === 401) { stale = true; break; }
+      if (st === 0) break;   // нет связи: остальные тоже не дойдут
+      // ошибка сервера: пробуем позже; запись старше двух недель с ошибкой сервера уже не спасти
+      if (it.t && Date.now() / 1000 - it.t > 14 * 86400) { qEdit(v => v.filter(x => x.k !== it.k)); continue; }
+      if (id) skip.add(id);
+    }
+    flushing = false;
+    fails = ok ? 0 : fails + 1;
+    if (!ok && !stale) later();
+    showQ();
   }
-  function staleNote() {
+  // Плашка в шапке: сколько записей ещё не дошло до сервера. Нажатие — отправить сейчас.
+  let qEl = null, shown = 0;
+  function showQ() {
+    const n = mem.length;
+    if (!n) { if (qEl) qEl.hidden = true; shown = 0; return; }
+    // свежую запись не показываем: обычно она доходит за доли секунды
+    const old = mem.some(x => Date.now() / 1000 - (x.t || 0) > 8);
+    if (!old && !stale) { if (!shown) setTimeout(showQ, 9000); shown = 1; return; }
+    if (!qEl) {
+      const head = document.querySelector('.head-text');
+      if (!head) return;
+      qEl = document.createElement('button');
+      qEl.type = 'button';
+      qEl.className = 'q-pending';
+      qEl.addEventListener('click', () => {
+        if (stale) { alertQ(); return; }
+        if (!window.tgApi) { startLogin(); return; }
+        clearTimeout(timer); timer = null; fails = 0; flush();
+      });
+      head.appendChild(qEl);
+    }
+    qEl.hidden = false;
+    qEl.textContent = stale ? `⚠ Не отправлено: ${n}. Перезапустите приложение` : `⏳ Не отправлено: ${n} · отправить`;
+  }
+  function alertQ() {
     if (!el) return;
-    el.innerHTML = 'Ответы сейчас не сохраняются: Телеграм передал устаревшие данные входа. Закройте мини-приложение полностью и откройте снова из бота — решённые задачи сохранятся.';
+    el.innerHTML = 'Телеграм передал устаревшие данные входа. Закройте мини-приложение полностью (не сворачивая) и откройте снова из бота: ответы хранятся на телефоне и отправятся сами.';
     el.classList.add('login-fail');
     el.hidden = false;
   }
-  window.tgQueue = (a, p) => { mem.push({ a, p, t: Math.floor(Date.now() / 1000) }); qSet(mem); flush(); };
+  window.tgQueue = (a, p) => {
+    qEdit(v => v.concat({ a, p, t: Math.floor(Date.now() / 1000), k: Math.random().toString(36).slice(2) }));
+    flush();
+  };
   // ещё не отправленные записи: при загрузке прогресса их добавляем к ответу сервера
   window.tgPending = () => mem.slice();
-  window.addEventListener('online', flush);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) flush(); });
+  window.addEventListener('online', () => { fails = 0; if (!window.tgApi) startLogin(); else { clearTimeout(timer); timer = null; flush(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (!window.tgApi) startLogin(); else flush(); } });
 
   // Вход: проверенный ученик в window.tgUser, его попытки в window.tgProgress
   // ({task_id: {n, ok}}) и журнал ответов в window.tgLog ([task_id, 1|0, время], новые первыми),
@@ -83,15 +141,34 @@
     const age = Math.round(Date.now() / 1000 - Number((tg.initDataUnsafe || {}).auth_date || 0));
     const why = code === 'unauthorized'
       ? 'Телеграм передал устаревшие данные входа. Закройте мини-приложение полностью (не сворачивая) и откройте его снова из бота. Если не поможет, обновите Телеграм.'
-      : code === 'network' ? 'Нет связи с сервером. Проверьте интернет и откройте приложение снова.'
-      : 'Сервер не ответил. Попробуйте открыть приложение позже.';
-    el.innerHTML = `Не получилось войти: ответы и ДЗ сейчас не сохраняются. ${why} <span class="small">(код: ${code}, ${tg.platform || '?'} ${tg.version || '?'}, вход ${age} с назад)</span>`;
+      : code === 'network' ? 'Нет связи с сервером. Пробуем снова, ответы пока хранятся на телефоне.'
+      : 'Сервер не ответил. Пробуем снова, ответы пока хранятся на телефоне.';
+    el.innerHTML = `Не получилось войти. ${why} <span class="small">(код: ${code}, ${tg.platform || '?'} ${tg.version || '?'}, вход ${age} с назад)</span>`;
     el.classList.add('login-fail');
     el.hidden = false;
   }
-  // один повтор: первый запрос иногда не доходит (холодный старт функции, плохая сеть)
-  login().then(r => r.fail && r.fail !== 'unauthorized' ? login() : r).then(res => {
-    if (res.fail) { loginFailed(res.fail); return null; }
+  // Вход с повторами: если связи нет или сервер не ответил, пробуем снова (5 с, 10 с, … до минуты),
+  // при появлении сети и при возврате в приложение; ответы тем временем копятся в очереди.
+  let logging = false, loginTimer = null, loginFails = 0;
+  function startLogin() {
+    if (logging || window.tgApi) return;
+    logging = true;
+    clearTimeout(loginTimer);
+    login().then(res => {
+      logging = false;
+      if (res.fail) {
+        loginFails++;
+        if (loginFails > 1 || res.fail === 'unauthorized') loginFailed(res.fail);
+        if (res.fail !== 'unauthorized') loginTimer = setTimeout(startLogin, Math.min(60000, 5000 * 2 ** Math.min(loginFails - 1, 4)));
+        showQ();
+        return;
+      }
+      if (loginFails && el) { el.classList.remove('login-fail'); el.hidden = true; }
+      afterLogin(res);
+    });
+  }
+  function afterLogin(res) {
+    Promise.resolve(res).then(res => {
     window.tgUser = res.user;
     window.tgApi = api;
     window.tgTeacher = !!res.teacher;
@@ -133,7 +210,9 @@
     // оформление и награды ученика (skin.js): объект, null — ещё ничего нет, undefined — сервер их не хранит (миграция 013)
     window.tgSkin = 'skin' in res ? res.skin : undefined;
     document.dispatchEvent(new CustomEvent('tg-progress'));
-  });
+    });
+  }
+  startLogin();
 
   // ДЗ: ссылка t.me/<бот>?startapp=hw_<код> приходит сюда как start_param.
   // Сначала ученик записывается в это ДЗ, потом загружается список его ДЗ (и заданных, если это учитель).
