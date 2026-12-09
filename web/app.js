@@ -273,7 +273,7 @@
       const f = el.querySelector('form.try'), v = (f && f.elements.a.value.trim()) || '—';
       (p2Of(t) ? Promise.resolve() : submitP2(el, t, v)).then(() => {
         window.tgP2[t.id].self = g;
-        window.tgApi('p2_self', { task_id: t.id, score: g });
+        window.tgQueue('p2_self', { task_id: t.id, score: g });
         markGrade(el, t);
         markP2(el, t);
       });
@@ -306,7 +306,9 @@
     window.tgP2[t.id] = { a: v.trim().slice(0, 2000), self: null, teacher: null, max: selfMax(t) };
     el.querySelectorAll('[data-grade]').forEach(x => x.setAttribute('aria-pressed', 'false'));
     markP2(el, t);
-    return window.tgApi('p2_submit', { task_id: t.id, answer: v, max: selfMax(t) });
+    // через очередь (tg.js), как и ответы первой части: не потеряется при обрыве связи
+    window.tgQueue('p2_submit', { task_id: t.id, answer: v, max: selfMax(t) });
+    return Promise.resolve();
   }
   // сданный ответ в поле и балл учителя под задачей
   function markP2(el, t) {
@@ -718,6 +720,11 @@
   ['tg-hw', 'tg-attempt', 'lessons-ready', 'daily-stat'].forEach(ev => document.addEventListener(ev, () => renderToday()));
 
   function onProgress() {
+    // прогресс пришёл, когда список уже показан: переставить решённые в конец, если ученик ещё ничего не начал решать
+    if (!view && ![...document.querySelectorAll('#list form.try [name="a"]')].some(x => x.value)) {
+      const re = unsolvedFirst(found);
+      if (re.some((t, i) => t !== found[i])) apply();
+    }
     renderToday();
     renderProgress();
     document.querySelectorAll('#list article.task').forEach((el, i) => { markCard(el, found[i]); markGrade(el, found[i]); markP2(el, found[i]); });
@@ -735,11 +742,19 @@
     $('more').textContent = `Показать ещё (осталось ${found.length - shown})`;
   }
 
+  // По фильтрам (в Телеграме, когда прогресс загружен) сначала задачи без верного ответа, потом решённые;
+  // внутри групп прежний порядок банка. Списки ДЗ, избранного и ошибок не переставляем.
+  const solvedNow = t => !!(prog() && prog()[t.id] && prog()[t.id].ok > 0);
+  function unsolvedFirst(ts) {
+    if (!prog()) return ts;
+    return ts.filter(t => !solvedNow(t)).concat(ts.filter(solvedNow));
+  }
+
   function apply() {
     const st = state();
     writeHash(st);
     fillSelects(st);
-    found = view ? view.ids.map(id => byId[id]).filter(Boolean) : bank.filter(t => matches(t, st));
+    found = view ? view.ids.map(id => byId[id]).filter(Boolean) : unsolvedFirst(bank.filter(t => matches(t, st)));
     $('count').textContent = `Найдено задач: ${found.length} из ${bank.length}`;
     $('viewbar').hidden = !view;
     if (view) $('view-title').textContent = view.fav ? `★ Избранное: задач ${found.length}`
