@@ -44,7 +44,7 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
   \draw[-{Stealth[scale=0.9]}, thick, brandPrimary] (0.6,1.2) -- (-0.30000000000000004,1.2) node[above] {$\vec v$};
   \node at (2.5,-0.8) {Рис. а};
 \begin{scope}[shift={(6.3,-0.4)}, x=0.7cm, y=0.42cm]
-  \draw[gray!30, thin] (0,0) grid (4,7);
+\draw[gray!35, thin] (1,0) -- (1,7);\draw[gray!35, thin] (2,0) -- (2,7);\draw[gray!35, thin] (3,0) -- (3,7);\draw[gray!35, thin] (4,0) -- (4,7);\draw[gray!35, thin] (0,1) -- (4,1);\draw[gray!35, thin] (0,2) -- (4,2);\draw[gray!35, thin] (0,3) -- (4,3);\draw[gray!35, thin] (0,4) -- (4,4);\draw[gray!35, thin] (0,5) -- (4,5);\draw[gray!35, thin] (0,6) -- (4,6);\draw[gray!35, thin] (0,7) -- (4,7);
   \draw[-{Stealth[scale=0.8]}, thick] (0,0) -- (4.6,0) node[below right] {$t$, с};
   \draw[-{Stealth[scale=0.8]}, thick] (0,0) -- (0,7.6) node[above] {$S$, м$^2$};
   \node[below left] at (0,0) {$0$};

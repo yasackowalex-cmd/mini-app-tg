@@ -42,7 +42,7 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
   \draw[-{Stealth[scale=0.9]}, thick, brandPrimary] (1.0,1.2) -- (1.9,1.2) node[above] {$\vec v$};
   \node at (2.5,-0.8) {Рис. а};
 \begin{scope}[shift={(6.3,-0.4)}, x=0.75cm, y=0.6cm]
-  \draw[gray!30, thin] (0,0) grid (4,4);
+\draw[gray!35, thin] (1,0) -- (1,4);\draw[gray!35, thin] (2,0) -- (2,4);\draw[gray!35, thin] (3,0) -- (3,4);\draw[gray!35, thin] (4,0) -- (4,4);\draw[gray!35, thin] (0,1) -- (4,1);\draw[gray!35, thin] (0,2) -- (4,2);\draw[gray!35, thin] (0,3) -- (4,3);\draw[gray!35, thin] (0,4) -- (4,4);
   \draw[-{Stealth[scale=0.8]}, thick] (0,0) -- (4.6,0) node[below right] {$t$, с};
   \draw[-{Stealth[scale=0.8]}, thick] (0,0) -- (0,4.6) node[above] {$S$, м$^2$};
   \node[below left] at (0,0) {$0$};
