@@ -42,7 +42,7 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
   \node[above left] at (1.0,1.6) {$N$}; \node[below left] at (1.0,0) {$M$};
   \node at (2.5,-0.8) {Рис. а};
 \begin{scope}[shift={(6.3,-0.4)}, x=0.6cm, y=0.6cm]
-  \draw[gray!30, thin] (0,0) grid (5,4);
+\draw[gray!35, thin] (1,0) -- (1,4);\draw[gray!35, thin] (2,0) -- (2,4);\draw[gray!35, thin] (3,0) -- (3,4);\draw[gray!35, thin] (4,0) -- (4,4);\draw[gray!35, thin] (5,0) -- (5,4);\draw[gray!35, thin] (0,1) -- (5,1);\draw[gray!35, thin] (0,2) -- (5,2);\draw[gray!35, thin] (0,3) -- (5,3);\draw[gray!35, thin] (0,4) -- (5,4);
   \draw[-{Stealth[scale=0.8]}, thick] (0,0) -- (5.6,0) node[below right] {$t$, с};
   \draw[-{Stealth[scale=0.8]}, thick] (0,0) -- (0,4.6) node[above] {$S$, м$^2$};
   \node[below left] at (0,0) {$0$};
