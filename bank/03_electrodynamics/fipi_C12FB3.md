@@ -23,18 +23,7 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
 
 ## Рисунок (TikZ)
 
-```latex
-\begin{tikzpicture}[every node/.style={font=\small}]
-\draw[line width=5pt, gray!55] (0,0) rectangle (3.4,2.4);
-\foreach \y in {0.45,0.7,...,1.95} \draw[thick] (-0.25,\y) -- (0.25,\y+0.1);
-\foreach \y in {0.45,0.7,...,1.95} \draw[thick] (3.15,\y) -- (3.65,\y+0.1);
-\draw[thick] (-0.25,0.45) -- (-1.2,0.45) -- (-1.2,-0.9) -- (-0.6,-0.9); \draw[thick, fill=white] (-0.6,-1.05) rectangle (0.5,-0.75); \draw[-{Stealth[scale=0.7]}] (-0.3,-1.3) -- (0.2,-0.6); \node[below] at (0,-1.1) {реостат};
-\draw[thick] (0.5,-0.9) -- (1.0,-0.9); \draw[thick] (1.0,-1.15) -- (1.0,-0.65); \draw[ultra thick] (1.2,-1.0) -- (1.2,-0.8); \draw[thick] (1.2,-0.9) -- (1.6,-0.9); \node[above] at (1.1,-0.62) {1};
-\draw[thick, fill=white] (1.9,-0.9) circle (0.28); \node at (1.9,-0.9) {A}; \draw[thick] (2.18,-0.9) -- (2.4,-0.9) -- (2.4,-0.4) -- (-0.6,-0.4) -- (-0.6,2.05) -- (-0.25,2.05);
-\draw[thick] (3.65,0.45) -- (4.4,0.45) -- (4.4,0.9); \draw[thick, fill=white] (4.4,1.2) circle (0.3); \node at (4.4,1.2) {G}; \draw[thick] (4.4,1.5) -- (4.4,2.05) -- (3.65,2.05);
-\draw[thin] (1.7,2.4) -- (2.2,3.0) node[above] {2};
-\end{tikzpicture}
-```
+
 
 ## Подсказка
 
