@@ -18,6 +18,8 @@ ROOT = os.path.dirname(HERE)
 # Ширина текста картинки. Узкая колонка крупного текста лучше читается в Telegram на телефоне.
 TEXT_WIDTH = '10.5cm'
 PNG_WIDTH = 1280
+# на сколько строка может вылезти за рамку, прежде чем задача считается несобранной
+OVERFULL_PT = 4
 
 FONTS = os.path.join(HERE, 'fonts').replace('\\', '/') + '/'
 
@@ -128,6 +130,7 @@ DOC = r"""\documentclass[12pt,varwidth=%(width)s,border=14pt]{standalone}
 FIG_RE = re.compile(r'\[\[рис (\d+)\]\]')
 ITEM_RE = r'(?:\d+|[А-ЯA-Z])\)\s'
 MATH_RE = re.compile(r'\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|(?<!\\)\$(?:\\\$|[^$])+?\$')
+DISPLAY_RE = re.compile(r'\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]')
 CYR_RE = re.compile(r'[А-Яа-яЁё]+(?:[ \t]+[А-Яа-яЁё]+)*')
 
 
@@ -181,22 +184,26 @@ def fix_tables(s):
     В LaTeX клетка l/c — одна строка, поэтому такие клетки становятся вложенной таблицей.
     Таблицу целиком ужимаем по ширине, если не влезает.
     """
-    def cell(c):
-        if re.search(r'\n\s*' + ITEM_RE, c):
+    def cell(c, para):
+        # para: столбец p{…} — там текст и так переносится, строки разделяем \\newline
+        if re.search(r'\S\s*\n\s*' + ITEM_RE, c.strip()):
             lines = [x.strip() for x in re.split(r'\s*\n\s*(?=' + ITEM_RE + ')', c.strip())]
             lines = [re.sub(r'\s*\n\s*', ' ', x) for x in lines]
+            if para:
+                return ' ' + r' \newline '.join(lines) + ' '
             return r'\begin{tabular}[c]{@{}l@{}}' + r' \\ '.join(lines) + r'\end{tabular}'
         return c
 
     def body(m):
         spec, rows = m.group(1), m.group(2)
+        para = bool(re.search(r'[pmbX]\{', spec))
         parts = re.split(r'(\\\\(?:\[[^\]]*\])?)', rows)
         out = []
         for p in parts:
             if p.startswith('\\\\'):
                 out.append(p)
             else:
-                out.append('&'.join(cell(c) for c in re.split(r'(?<!\\)&', p)))
+                out.append('&'.join(cell(c, para) for c in re.split(r'(?<!\\)&', p)))
         return r'\begin{tabular}{%s}%s\end{tabular}' % (spec, ''.join(out))
 
     # только самые внутренние таблицы исходника (вложенных там почти нет)
@@ -218,6 +225,9 @@ def to_latex(text, figs):
     s = text.replace('\r\n', '\n')
     # кириллица в формулах ($а$, $R_пар$): KaTeX её терпит, а шрифт формул LaTeX — нет
     s = MATH_RE.sub(lambda m: CYR_RE.sub(lambda c: r'\text{%s}' % c.group(0), m.group(0)), s)
+    # выключная формула шире картинки — ужимаем по ширине, а не выпускаем за рамку
+    s = DISPLAY_RE.sub(lambda m: '\n\n\\vspace{0.6em}{\\centering\\adjustbox{max width=\\linewidth}{$\\displaystyle %s$}\\par}\\vspace{0.6em}\n\n'
+                       % (m.group(1) or m.group(2)).strip(), s)
     spans = table_spans(s)
 
     def put(m):
@@ -250,8 +260,13 @@ def compile_png(doc, out_png, workdir):
         err = [l for l in r.stdout.splitlines() if l.startswith('!') or l.startswith('l.')]
         raise RenderError(' / '.join(err[:4]) or 'lualatex упал')
     # предупреждение «Overfull» не ошибка, но при «Missing character» буква пропадёт — сообщаем
-    if 'Missing character' in open(os.path.join(workdir, 'doc.log'), encoding='utf-8', errors='replace').read():
+    logtxt = open(os.path.join(workdir, 'doc.log'), encoding='utf-8', errors='replace').read()
+    if 'Missing character' in logtxt:
         raise RenderError('в шрифте нет какого-то символа (Missing character в doc.log)')
+    # строка шире рамки (длинная формула в тексте): такую картинку не публикуем
+    wide = [float(x) for x in re.findall(r'Overfull \\hbox \((\d+(?:\.\d+)?)pt too wide\)', logtxt)]
+    if wide and max(wide) > OVERFULL_PT:
+        raise RenderError(f'текст вылезает за рамку на {max(wide):.0f}pt')
     base = out_png[:-4]
     r = subprocess.run(['pdftoppm', '-png', '-singlefile', '-r', '300', '-scale-to-x', str(PNG_WIDTH),
                         '-scale-to-y', '-1', pdf, base], capture_output=True, text=True)
@@ -295,9 +310,14 @@ def render_task(task, out_dir, site_label='', theme=None):
     if ans:
         a = ans if '$' in ans or '\\' in ans else tex_escape(ans)
         u = tex_escape(unit)
-        ans_box = ('\n\n\\vspace{0.3em}\\tcbox[colback=ansBack, colframe=brandAccent, boxrule=1pt, arc=6pt, '
-                   'left=8pt, right=8pt, top=4pt, bottom=4pt, on line]{{\\heading\\color{brandAccent}ОТВЕТ:}\\ %s%s}\n'
-                   % (a, '~' + u if u else ''))
+        box_opts = 'colback=ansBack, colframe=brandAccent, boxrule=1pt, arc=6pt, left=8pt, right=8pt, top=4pt, bottom=4pt'
+        text = '{\\heading\\color{brandAccent}ОТВЕТ:}\\ %s%s' % (a, '~' + u if u else '')
+        if len(ans) + len(unit) <= 24:
+            # короткий ответ — компактная плашка
+            ans_box = '\n\n\\vspace{0.3em}\\tcbox[%s, on line]{%s}\n' % (box_opts, text)
+        else:
+            # длинный (словами) — плашка во всю ширину, текст переносится
+            ans_box = '\n\n\\vspace{0.3em}\\begin{tcolorbox}[%s]\\RaggedRight %s\\end{tcolorbox}\n' % (box_opts, text)
 
     parts = {
         'condition': (f'ЗАДАНИЕ {kim}' if kim else 'ЗАДАЧА', 'brandSecondary' if theme in (None, 'card') else 'brandPrimary',
@@ -306,6 +326,8 @@ def render_task(task, out_dir, site_label='', theme=None):
     }
     paths = {}
     for name, (title, accent, body) in parts.items():
+        # в standalone \\textwidth — ширина страницы, а не картинки; таблицы вида p{0.5\\textwidth} иначе вылезают
+        body = '\\setlength{\\textwidth}{\\linewidth}\n' + body
         content = th['doc'] % {'title': title, 'tag': tag, 'accent': accent, 'body': body, 'site': tex_escape(site_label)}
         doc = DOC % {'width': TEXT_WIDTH, 'preamble': preamble, 'extra': extra, 'content': content}
         out = os.path.join(out_dir, f"{task['id']}_{name}.png")
