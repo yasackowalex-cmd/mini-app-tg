@@ -1,12 +1,12 @@
 ---
 id: fipi_AF195E
 exam: ЕГЭ
-kim: 23
+kim: 13
 section: Оптика
 theme: ЛИНЗЫ
 topic: 4.2
-level: П
-type: расчётная (часть 2)
+level: Б
+type: расчётная
 answer: "0,6"
 unit: "м"
 has_image: false
