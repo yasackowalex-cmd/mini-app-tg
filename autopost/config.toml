@@ -5,7 +5,7 @@
 # test — посты идут в telegram.test_channel, prod — в telegram.channel.
 # Для каждого режима свой список опубликованных задач (state.json), поэтому
 # тестовые посты не «съедают» задачи боевого канала.
-mode = "test"
+mode = "prod"
 
 [schedule]
 timezone = "Europe/Moscow"
@@ -21,8 +21,8 @@ latest = "21:00"
 
 [telegram]
 # ID канала: "@имя_канала" для публичного или число вида -1001234567890 для закрытого (в кавычках)
-test_channel = "@physics_is_phun"
-channel = ""
+test_channel = ""
+channel = "@physics_is_phun"
 
 [vk]
 enabled = true
