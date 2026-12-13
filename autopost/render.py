@@ -1,0 +1,261 @@
+# -*- coding: utf-8 -*-
+"""
+Рендер задачи банка в PNG через LaTeX: условие и решение — две отдельные картинки.
+
+Текст задачи в bank/*.md уже написан на LaTeX (формулы в долларах, tabular, \\textbf),
+поэтому он вставляется в документ почти как есть. Метки [[рис N]] заменяются
+исходником TikZ из той же задачи (или фото assets/<id>_photoN.*), как на сайте:
+сначала фото, потом чертежи TikZ.
+
+Нужно: pdflatex (TeX Live: latex-extra, pictures, lang-cyrillic, cm-super) и pdftoppm (poppler-utils).
+"""
+import os, re, shutil, subprocess, tempfile, glob
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+# Ширина текста картинки. Узкая колонка крупного текста лучше читается в Telegram на телефоне.
+TEXT_WIDTH = '10.5cm'
+PNG_WIDTH = 1280
+
+EXTRA_PREAMBLE = r"""
+\usepackage{graphicx}
+\usepackage[export]{adjustbox}
+\usepackage{newunicodechar}
+\usepackage{textcomp}
+\usepackage{ragged2e}
+\usepackage{multirow}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\linespread{1.08}
+\pagestyle{empty}
+% как на сайте: дроби всегда крупные
+\let\autopostfrac\frac
+\renewcommand{\frac}[2]{{\displaystyle\autopostfrac{#1}{#2}}}
+% служебные команды печатной версии сборника: на картинке не нужны
+\providecommand{\answer}[1]{}
+\providecommand{\kim}[1]{}
+\providecommand{\kimavt}[1]{}
+\newenvironment{stylebasic}{}{}
+\newenvironment{solutionbox}{\setbox0\vbox\bgroup}{\egroup}
+% символы, которых нет в шрифте T2A
+\newunicodechar{²}{\ensuremath{^{2}}}
+\newunicodechar{³}{\ensuremath{^{3}}}
+\newunicodechar{¹}{\ensuremath{^{1}}}
+\newunicodechar{⁰}{\ensuremath{^{0}}}
+\newunicodechar{⁴}{\ensuremath{^{4}}}
+\newunicodechar{⁵}{\ensuremath{^{5}}}
+\newunicodechar{⁶}{\ensuremath{^{6}}}
+\newunicodechar{⁷}{\ensuremath{^{7}}}
+\newunicodechar{⁸}{\ensuremath{^{8}}}
+\newunicodechar{⁹}{\ensuremath{^{9}}}
+\newunicodechar{⁻}{\ensuremath{^{-}}}
+\newunicodechar{₀}{\ensuremath{_{0}}}
+\newunicodechar{₁}{\ensuremath{_{1}}}
+\newunicodechar{₂}{\ensuremath{_{2}}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{·}{\ensuremath{\cdot}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{φ}{\ensuremath{\varphi}}
+\newunicodechar{√}{\ensuremath{\surd}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{°}{\ensuremath{^{\circ}}}
+\newunicodechar{…}{\ldots}
+"""
+
+DOC = r"""\documentclass[12pt,varwidth=%(width)s,border=16pt]{standalone}
+%(preamble)s
+%(extra)s
+\begin{document}
+\RaggedRight
+%(header)s
+%(body)s
+%(footer)s
+\end{document}
+"""
+
+FIG_RE = re.compile(r'\[\[рис (\d+)\]\]')
+ITEM_RE = r'(?:\d+|[А-ЯA-Z])\)\s'
+MATH_RE = re.compile(r'\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|(?<!\\)\$(?:\\\$|[^$])+?\$')
+CYR_RE = re.compile(r'[А-Яа-яЁё]+(?:[ \t]+[А-Яа-яЁё]+)*')
+
+
+def tex_escape(s):
+    """Обычный текст (не LaTeX) → безопасно для LaTeX."""
+    rep = {'\\': r'\textbackslash{}', '{': r'\{', '}': r'\}', '$': r'\$', '&': r'\&',
+           '#': r'\#', '_': r'\_', '%': r'\%', '~': r'\textasciitilde{}', '^': r'\textasciicircum{}'}
+    return ''.join(rep.get(c, c) for c in s)
+
+
+def photos_of(task_id):
+    """Фото к задаче в том же порядке, что на сайте (build_bank.attach_images)."""
+    a = os.path.join(ROOT, 'assets')
+    return sorted(glob.glob(os.path.join(a, f'{task_id}_photo*.png')) + glob.glob(os.path.join(a, f'{task_id}_photo*.jpg')))
+
+
+def tikz_fig(src):
+    # несколько tikzpicture в одном блоке (графики А и Б) — в одну строку, как в tikz_to_svg.py
+    src = re.sub(r'\n\s*\n', '\n', src.strip())
+    src = re.sub(r'\\end\{tikzpicture\}\s*(?=\\begin\{tikzpicture\})', r'\\end{tikzpicture}\\hspace{2em}', src)
+    return src
+
+
+def figure(fig, in_table):
+    kind, val = fig
+    if kind == 'photo':
+        inner = r'\includegraphics[width=0.8\linewidth,max height=9cm,keepaspectratio]{%s}' % val.replace('\\', '/')
+    else:
+        inner = r'\adjustbox{max width=\linewidth}{%s}' % ('\n' + tikz_fig(val) + '\n')
+    if in_table:
+        return r'\adjustbox{valign=c,max width=6cm}{%s}' % inner
+    return '\n\n\\begin{center}\n%s\n\\end{center}\n\n' % inner
+
+
+def table_spans(s):
+    """Позиции внутри окружений tabular (с учётом вложенности)."""
+    spans, stack = [], []
+    for m in re.finditer(r'\\(begin|end)\{tabular\}', s):
+        if m.group(1) == 'begin':
+            stack.append(m.start())
+        elif stack:
+            b = stack.pop()
+            if not stack:
+                spans.append((b, m.end()))
+    return spans
+
+
+def fix_tables(s):
+    """
+    Клетки таблиц: строки «1) …», «А) …» в одной клетке на сайте идут столбиком.
+    В LaTeX клетка l/c — одна строка, поэтому такие клетки становятся вложенной таблицей.
+    Таблицу целиком ужимаем по ширине, если не влезает.
+    """
+    def cell(c):
+        if re.search(r'\n\s*' + ITEM_RE, c):
+            lines = [x.strip() for x in re.split(r'\s*\n\s*(?=' + ITEM_RE + ')', c.strip())]
+            lines = [re.sub(r'\s*\n\s*', ' ', x) for x in lines]
+            return r'\begin{tabular}[c]{@{}l@{}}' + r' \\ '.join(lines) + r'\end{tabular}'
+        return c
+
+    def body(m):
+        spec, rows = m.group(1), m.group(2)
+        parts = re.split(r'(\\\\(?:\[[^\]]*\])?)', rows)
+        out = []
+        for p in parts:
+            if p.startswith('\\\\'):
+                out.append(p)
+            else:
+                out.append('&'.join(cell(c) for c in re.split(r'(?<!\\)&', p)))
+        return r'\begin{tabular}{%s}%s\end{tabular}' % (spec, ''.join(out))
+
+    # только самые внутренние таблицы исходника (вложенных там почти нет)
+    s = re.sub(r'\\begin\{tabular\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}((?:(?!\\begin\{tabular\})[\s\S])*?)\\end\{tabular\}',
+               body, s)
+    # внешние таблицы — в adjustbox, чтобы широкая таблица не вылезала за картинку
+    out, last = [], 0
+    for b, e in table_spans(s):
+        out.append(s[last:b])
+        out.append(r'\adjustbox{max width=\linewidth}{' + s[b:e] + '}')
+        last = e
+    out.append(s[last:])
+    return ''.join(out)
+
+
+def to_latex(text, figs):
+    """Текст условия или решения → тело документа. figs: список рисунков для меток [[рис N]]."""
+    used = set()
+    s = text.replace('\r\n', '\n')
+    # кириллица в формулах ($а$, $R_пар$): KaTeX её терпит, а шрифт формул LaTeX — нет
+    s = MATH_RE.sub(lambda m: CYR_RE.sub(lambda c: r'\text{%s}' % c.group(0), m.group(0)), s)
+    spans = table_spans(s)
+
+    def put(m):
+        n = int(m.group(1))
+        if n < 1 or n > len(figs):
+            return ''
+        used.add(n - 1)
+        inside = any(b <= m.start() < e for b, e in spans)
+        return figure(figs[n - 1], inside)
+
+    s = FIG_RE.sub(put, s)
+    # нестандартная комбинируемая диакритика (ударение) — шрифт её не знает
+    s = s.replace('\u0301', '')
+    s = fix_tables(s)
+    # вне таблиц: строка «1) …» / «А) …» после непустой строки — с новой строки, как на сайте
+    # (если строка уже кончается на \\, второй \\ не нужен: LaTeX ругается «no line here to end»)
+    s = re.sub(r'(?<=\S)(?<!\\\\)[ \t]*\n(?=[ \t]*' + ITEM_RE + ')', r'\\\\\n', s)
+    rest = [figure(f, False) for i, f in enumerate(figs) if i not in used]
+    return s + ''.join(rest)
+
+
+def compile_png(doc, out_png, workdir):
+    tex = os.path.join(workdir, 'doc.tex')
+    with open(tex, 'w', encoding='utf-8') as f:
+        f.write(doc)
+    r = subprocess.run(['pdflatex', '-interaction=nonstopmode', '-halt-on-error', 'doc.tex'],
+                       cwd=workdir, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    pdf = os.path.join(workdir, 'doc.pdf')
+    if r.returncode != 0 or not os.path.exists(pdf):
+        err = [l for l in r.stdout.splitlines() if l.startswith('!') or l.startswith('l.')]
+        raise RenderError(' / '.join(err[:4]) or 'pdflatex упал')
+    # предупреждение «Overfull» не ошибка, но при «Missing character» буква пропадёт — сообщаем
+    if 'Missing character' in open(os.path.join(workdir, 'doc.log'), encoding='utf-8', errors='replace').read():
+        raise RenderError('в шрифте нет какого-то символа (Missing character в doc.log)')
+    base = out_png[:-4]
+    r = subprocess.run(['pdftoppm', '-png', '-singlefile', '-r', '300', '-scale-to-x', str(PNG_WIDTH),
+                        '-scale-to-y', '-1', pdf, base], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(out_png):
+        raise RenderError('pdftoppm: ' + (r.stderr.strip() or 'ошибка'))
+
+
+class RenderError(Exception):
+    pass
+
+
+def render_task(task, out_dir, site_label=''):
+    """
+    task — словарь из build_bank.parse_md. Делает <out_dir>/<id>_condition.png и <id>_solution.png.
+    Возвращает пути к картинкам. Ошибка LaTeX → RenderError.
+    """
+    for tool in ('pdflatex', 'pdftoppm'):
+        if not shutil.which(tool):
+            raise RenderError(f'не найден {tool}: нужен TeX Live и poppler-utils')
+    preamble = open(os.path.join(ROOT, 'scripts', 'tikz_preamble.tex'), encoding='utf-8').read()
+    os.makedirs(out_dir, exist_ok=True)
+
+    cond_figs = [('photo', p) for p in photos_of(task['id'])] + [('tikz', t) for t in task['tikz']]
+    sol_figs = [('tikz', t) for t in task['sol_tikz']]
+
+    kim = task.get('kim')
+    head = r'{\color{brandPrimary}\bfseries\large %s}' % tex_escape(f'ЕГЭ по физике · Задание {kim}' if kim else 'ЕГЭ по физике')
+    foot = r'\par\vspace{0.6em}{\color{gray}\footnotesize %s}' % tex_escape(site_label) if site_label else ''
+
+    ans = task.get('answer') or ''
+    unit = task.get('unit') or ''
+    ans_line = ''
+    if ans:
+        a = ans if '$' in ans or '\\' in ans else tex_escape(ans)
+        u = tex_escape(unit)
+        ans_line = '\n\n\\vspace{0.4em}\\colorbox{brandLight}{\\strut\\ \\textbf{Ответ:} %s%s\\ }\n' % (a, '~' + u if u else '')
+
+    parts = {
+        'condition': (head, to_latex(task['condition'], cond_figs)),
+        'solution': (r'{\color{brandAccent}\bfseries\large Решение}' + (r'{\color{gray}\large\ · задание %s}' % kim if kim else ''),
+                     to_latex(task['solution'] or '', sol_figs) + ans_line),
+    }
+    paths = {}
+    for name, (header, body) in parts.items():
+        doc = DOC % {'width': TEXT_WIDTH, 'preamble': preamble, 'extra': EXTRA_PREAMBLE,
+                     'header': header + '\\par\\vspace{0.3em}', 'body': body, 'footer': foot}
+        out = os.path.join(out_dir, f"{task['id']}_{name}.png")
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                compile_png(doc, out, tmp)
+            except RenderError as e:
+                # исходник для разбора ошибки остаётся рядом с картинками
+                with open(os.path.join(out_dir, f"{task['id']}_{name}.tex"), 'w', encoding='utf-8') as f:
+                    f.write(doc)
+                raise RenderError(f'{name}: {e}')
+        paths[name] = out
+    return paths

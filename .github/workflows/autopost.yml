@@ -1,0 +1,95 @@
+# Автопостинг задачи в Telegram-канал (и группу ВК).
+# Запускается каждые полчаса, но публикует только когда пора по autopost/config.toml
+# (дни, окно времени, часовой пояс). Остальные запуски заканчиваются за несколько секунд.
+# Ручной запуск: вкладка Actions → «Автопостинг задачи» → Run workflow.
+name: Автопостинг задачи
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry-run: только собрать пост (картинки — в артефакте preview), ничего не публиковать'
+        type: boolean
+        default: true
+      task:
+        description: 'id задачи (пусто — выбрать по правилам)'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autopost
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Пора ли публиковать
+        id: due
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 -I autopost/autopost.py due >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Установить LaTeX
+        if: steps.due.outputs.due == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            texlive-latex-base texlive-latex-extra texlive-pictures texlive-lang-cyrillic \
+            texlive-fonts-recommended cm-super-minimal poppler-utils
+
+      - name: Собрать и опубликовать пост
+        if: steps.due.outputs.due == 'true'
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          VK_TOKEN: ${{ secrets.VK_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TASK_ID: ${{ inputs.task }}
+        run: |
+          args=()
+          if [ "$EVENT" = "schedule" ]; then args+=(--scheduled); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          if [ -n "$TASK_ID" ]; then args+=(--task "$TASK_ID"); fi
+          python3 -I autopost/autopost.py post "${args[@]}"
+
+      - name: Картинки поста (артефакт)
+        if: always() && steps.due.outputs.due == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: autopost/preview/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # список опубликованных задач — в репозиторий, чтобы задачи не повторялись
+      - name: Сохранить state.json
+        if: always() && steps.due.outputs.due == 'true'
+        run: |
+          git add autopost/state.json
+          if git diff --cached --quiet; then
+            echo "state.json не изменился."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Автопостинг: опубликованные задачи"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 10
+          done
+          echo "::error::Не удалось сохранить state.json: следующий запуск может повторить задачу."
+          exit 1
