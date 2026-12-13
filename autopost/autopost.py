@@ -312,14 +312,14 @@ def build(cfg, st, tasks, task_id):
         if not t:
             raise Fail(f'задачи {task_id} нет в банке ЕГЭ (или у неё нет решения)')
         try:
-            return t, t['section'], render_task(t, PREVIEW, label), {}
+            return t, t['section'], render_task(t, PREVIEW, label, cfg['post'].get('theme')), {}
         except RenderError as e:
             raise Fail(f'{t["id"]}: картинка не собралась: {e}')
     sec, ts = candidates(cfg, st, tasks)
     skipped = {}
     for t in ts[:MAX_TRIES]:
         try:
-            return t, sec, render_task(t, PREVIEW, label), skipped
+            return t, sec, render_task(t, PREVIEW, label, cfg['post'].get('theme')), skipped
         except RenderError as e:
             log(f'{t["id"]}: картинка не собралась, беру другую задачу. {e}')
             skipped[t['id']] = str(e)[:300]

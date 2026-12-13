@@ -17,7 +17,8 @@
 | `config.toml` | расписание, ID каналов, режим test/prod, ВК, разделы |
 | `state.json` | что уже опубликовано (пишет сам скрипт, руками не трогать) |
 | `autopost.py` | выбор задачи и публикация |
-| `render.py` | LaTeX → PNG |
+| `render.py` | LaTeX → PNG, три варианта оформления |
+| `fonts/` | шрифты Oswald и Fira Math (лицензия OFL) |
 | `../.github/workflows/autopost.yml` | запуск в GitHub Actions |
 
 Токены лежат только в GitHub Secrets. В коде и в `config.toml` их нет, а скрипт их не печатает.
@@ -130,7 +131,7 @@ GitHub отключает расписание в репозитории, где
 
 ## Запуск на своём компьютере
 
-Нужны Python 3.11+, TeX Live или MiKTeX (`pdflatex`) и poppler (`pdftoppm`). Из корня репозитория:
+Нужны Python 3.11+, TeX Live или MiKTeX (`lualatex`), шрифты PT Sans и PT Serif и poppler (`pdftoppm`). Из корня репозитория:
 
 ```
 python -I autopost/autopost.py post --dry-run                      # картинки и подпись → autopost/preview/

@@ -7,7 +7,8 @@
 исходником TikZ из той же задачи (или фото assets/<id>_photoN.*), как на сайте:
 сначала фото, потом чертежи TikZ.
 
-Нужно: pdflatex (TeX Live: latex-extra, pictures, lang-cyrillic, cm-super) и pdftoppm (poppler-utils).
+Нужно: lualatex (TeX Live: latex-extra, pictures, lang-cyrillic, luatex), шрифты PT Sans/PT Serif
+(пакет fonts-paratype) и pdftoppm (poppler-utils). Oswald и Fira Math лежат в autopost/fonts/.
 """
 import os, re, shutil, subprocess, tempfile, glob
 
@@ -18,17 +19,32 @@ ROOT = os.path.dirname(HERE)
 TEXT_WIDTH = '10.5cm'
 PNG_WIDTH = 1280
 
+FONTS = os.path.join(HERE, 'fonts').replace('\\', '/') + '/'
+
+# LuaLaTeX: шрифты бренда (PT Sans / PT Serif для текста, Oswald для заголовков);
+# формулы — Fira Math (без засечек, к PT Sans) или Latin Modern Math (к PT Serif).
 EXTRA_PREAMBLE = r"""
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\setmainfont{%(textfont)s}
+%(mathfont)s
+\newfontfamily\heading{Oswald}[Path=%(fonts)s, UprightFont=Oswald-Medium.ttf, BoldFont=Oswald-SemiBold.ttf]
 \usepackage{graphicx}
 \usepackage[export]{adjustbox}
 \usepackage{newunicodechar}
-\usepackage{textcomp}
 \usepackage{ragged2e}
 \usepackage{multirow}
+\usepackage[most]{tcolorbox}
+\definecolor{ink}{HTML}{1B1F3B}
+\definecolor{inkSoft}{HTML}{5B6078}
+\definecolor{paper}{HTML}{F6F7FB}
+\definecolor{grid}{HTML}{D6E4FF}
+\definecolor{ansBack}{HTML}{FFF1EB}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{0.55em}
-\linespread{1.08}
+\setlength{\parskip}{0.5em}
+\linespread{1.12}
 \pagestyle{empty}
+\color{ink}
 % как на сайте: дроби всегда крупные
 \let\autopostfrac\frac
 \renewcommand{\frac}[2]{{\displaystyle\autopostfrac{#1}{#2}}}
@@ -38,10 +54,8 @@ EXTRA_PREAMBLE = r"""
 \providecommand{\kimavt}[1]{}
 \newenvironment{stylebasic}{}{}
 \newenvironment{solutionbox}{\setbox0\vbox\bgroup}{\egroup}
-% символы, которых нет в шрифте T2A
-\newunicodechar{²}{\ensuremath{^{2}}}
-\newunicodechar{³}{\ensuremath{^{3}}}
-\newunicodechar{¹}{\ensuremath{^{1}}}
+% символы вне формул, которых нет в PT Sans/PT Serif
+\newunicodechar{√}{\ensuremath{\surd}}
 \newunicodechar{⁰}{\ensuremath{^{0}}}
 \newunicodechar{⁴}{\ensuremath{^{4}}}
 \newunicodechar{⁵}{\ensuremath{^{5}}}
@@ -53,25 +67,61 @@ EXTRA_PREAMBLE = r"""
 \newunicodechar{₀}{\ensuremath{_{0}}}
 \newunicodechar{₁}{\ensuremath{_{1}}}
 \newunicodechar{₂}{\ensuremath{_{2}}}
-\newunicodechar{±}{\ensuremath{\pm}}
-\newunicodechar{·}{\ensuremath{\cdot}}
-\newunicodechar{−}{\ensuremath{-}}
-\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{₃}{\ensuremath{_{3}}}
 \newunicodechar{φ}{\ensuremath{\varphi}}
-\newunicodechar{√}{\ensuremath{\surd}}
-\newunicodechar{≈}{\ensuremath{\approx}}
-\newunicodechar{°}{\ensuremath{^{\circ}}}
-\newunicodechar{…}{\ldots}
 """
 
-DOC = r"""\documentclass[12pt,varwidth=%(width)s,border=16pt]{standalone}
+# Оформление. %(...)s заполняет render_task.
+THEMES = {
+    # фирменная карточка: тёмная шапка, белая карточка на светлом фоне
+    'card': dict(textfont='PT Sans', mathfont=r'\setmathfont{FiraMath-Regular.otf}[Path=' + FONTS + ']', doc=r"""
+\pagecolor{paper}
+\begin{tcolorbox}[enhanced, colback=white, colframe=white, arc=14pt, boxrule=0pt,
+  left=20pt, right=20pt, top=16pt, bottom=18pt, toptitle=10pt, bottomtitle=10pt,
+  colbacktitle=%(accent)s, coltitle=white, fonttitle=\heading\LARGE,
+  title={%(title)s\hfill{\normalsize\heading %(tag)s}},
+  drop fuzzy shadow=black!25]
+\RaggedRight
+%(body)s
+\end{tcolorbox}
+\vspace{6pt}
+\hspace*{6pt}{\heading\large\color{ink}САНЯ ДАЙ СОТКУ}\hfill{\footnotesize\color{inkSoft}%(site)s}\hspace*{6pt}
+"""),
+    # минимализм: белый фон, синяя полоса слева, текст с засечками
+    'minimal': dict(textfont='PT Serif', mathfont=r'\setmathfont{Latin Modern Math}', doc=r"""
+\begin{tcolorbox}[enhanced, colback=white, frame hidden, borderline west={5pt}{0pt}{%(accent)s},
+  sharp corners, left=18pt, right=4pt, top=2pt, bottom=2pt]
+{\heading\normalsize\color{brandAccent}ЕГЭ ПО ФИЗИКЕ · %(tag)s\par}\vspace{2pt}
+{\heading\huge\color{ink}%(title)s\par}\vspace{6pt}
+\RaggedRight
+%(body)s
+\end{tcolorbox}
+\vspace{4pt}
+\hspace*{23pt}{\small\color{inkSoft}%(site)s}
+"""),
+    # тетрадь в клетку
+    'notebook': dict(textfont='PT Sans', mathfont=r'\setmathfont{FiraMath-Regular.otf}[Path=' + FONTS + ']', doc=r"""
+\begin{tcolorbox}[enhanced, colback=white, colframe=grid, boxrule=0.6pt, arc=4pt,
+  left=30pt, right=16pt, top=14pt, bottom=16pt,
+  underlay={\begin{tcbclipinterior}
+    \draw[grid, line width=0.4pt, step=5mm] (interior.south west) grid (interior.north east);
+    \draw[brandAccent!70, line width=0.8pt] ([xshift=20pt]interior.south west) -- ([xshift=20pt]interior.north west);
+  \end{tcbclipinterior}}]
+{\heading\huge\color{%(accent)s}%(title)s}\hfill{\heading\color{inkSoft}%(tag)s}\par\vspace{8pt}
+\RaggedRight
+%(body)s
+\end{tcolorbox}
+\vspace{4pt}
+\hspace*{6pt}{\heading\large\color{%(accent)s}САНЯ ДАЙ СОТКУ}\hfill{\footnotesize\color{inkSoft}%(site)s}\hspace*{6pt}
+"""),
+}
+DEFAULT_THEME = 'card'
+
+DOC = r"""\documentclass[12pt,varwidth=%(width)s,border=14pt]{standalone}
 %(preamble)s
 %(extra)s
 \begin{document}
-\RaggedRight
-%(header)s
-%(body)s
-%(footer)s
+%(content)s
 \end{document}
 """
 
@@ -193,12 +243,12 @@ def compile_png(doc, out_png, workdir):
     tex = os.path.join(workdir, 'doc.tex')
     with open(tex, 'w', encoding='utf-8') as f:
         f.write(doc)
-    r = subprocess.run(['pdflatex', '-interaction=nonstopmode', '-halt-on-error', 'doc.tex'],
+    r = subprocess.run(['lualatex', '-interaction=nonstopmode', '-halt-on-error', 'doc.tex'],
                        cwd=workdir, capture_output=True, text=True, encoding='utf-8', errors='replace')
     pdf = os.path.join(workdir, 'doc.pdf')
     if r.returncode != 0 or not os.path.exists(pdf):
         err = [l for l in r.stdout.splitlines() if l.startswith('!') or l.startswith('l.')]
-        raise RenderError(' / '.join(err[:4]) or 'pdflatex упал')
+        raise RenderError(' / '.join(err[:4]) or 'lualatex упал')
     # предупреждение «Overfull» не ошибка, но при «Missing character» буква пропадёт — сообщаем
     if 'Missing character' in open(os.path.join(workdir, 'doc.log'), encoding='utf-8', errors='replace').read():
         raise RenderError('в шрифте нет какого-то символа (Missing character в doc.log)')
@@ -213,41 +263,51 @@ class RenderError(Exception):
     pass
 
 
-def render_task(task, out_dir, site_label=''):
+def lua_preamble():
+    """Преамбула чертежей (scripts/tikz_preamble.tex) без настроек кодировки для pdflatex."""
+    pre = open(os.path.join(ROOT, 'scripts', 'tikz_preamble.tex'), encoding='utf-8').read()
+    return re.sub(r'^\\usepackage(\[[^\]]*\])?\{(fontenc|inputenc)\}.*$', '', pre, flags=re.M)
+
+
+def render_task(task, out_dir, site_label='', theme=None):
     """
     task — словарь из build_bank.parse_md. Делает <out_dir>/<id>_condition.png и <id>_solution.png.
-    Возвращает пути к картинкам. Ошибка LaTeX → RenderError.
+    theme — ключ THEMES (по умолчанию DEFAULT_THEME). Возвращает пути к картинкам. Ошибка LaTeX → RenderError.
     """
-    for tool in ('pdflatex', 'pdftoppm'):
+    for tool in ('lualatex', 'pdftoppm'):
         if not shutil.which(tool):
             raise RenderError(f'не найден {tool}: нужен TeX Live и poppler-utils')
-    preamble = open(os.path.join(ROOT, 'scripts', 'tikz_preamble.tex'), encoding='utf-8').read()
+    th = THEMES[theme or DEFAULT_THEME]
+    preamble = lua_preamble()
+    extra = (EXTRA_PREAMBLE.replace('%(textfont)s', th['textfont']).replace('%(mathfont)s', th['mathfont'])
+             .replace('%(fonts)s', FONTS))
     os.makedirs(out_dir, exist_ok=True)
 
     cond_figs = [('photo', p) for p in photos_of(task['id'])] + [('tikz', t) for t in task['tikz']]
     sol_figs = [('tikz', t) for t in task['sol_tikz']]
 
     kim = task.get('kim')
-    head = r'{\color{brandPrimary}\bfseries\large %s}' % tex_escape(f'ЕГЭ по физике · Задание {kim}' if kim else 'ЕГЭ по физике')
-    foot = r'\par\vspace{0.6em}{\color{gray}\footnotesize %s}' % tex_escape(site_label) if site_label else ''
+    tag = tex_escape((task.get('section') or '').upper())
 
     ans = task.get('answer') or ''
     unit = task.get('unit') or ''
-    ans_line = ''
+    ans_box = ''
     if ans:
         a = ans if '$' in ans or '\\' in ans else tex_escape(ans)
         u = tex_escape(unit)
-        ans_line = '\n\n\\vspace{0.4em}\\colorbox{brandLight}{\\strut\\ \\textbf{Ответ:} %s%s\\ }\n' % (a, '~' + u if u else '')
+        ans_box = ('\n\n\\vspace{0.3em}\\tcbox[colback=ansBack, colframe=brandAccent, boxrule=1pt, arc=6pt, '
+                   'left=8pt, right=8pt, top=4pt, bottom=4pt, on line]{{\\heading\\color{brandAccent}ОТВЕТ:}\\ %s%s}\n'
+                   % (a, '~' + u if u else ''))
 
     parts = {
-        'condition': (head, to_latex(task['condition'], cond_figs)),
-        'solution': (r'{\color{brandAccent}\bfseries\large Решение}' + (r'{\color{gray}\large\ · задание %s}' % kim if kim else ''),
-                     to_latex(task['solution'] or '', sol_figs) + ans_line),
+        'condition': (f'ЗАДАНИЕ {kim}' if kim else 'ЗАДАЧА', 'brandSecondary' if theme in (None, 'card') else 'brandPrimary',
+                      to_latex(task['condition'], cond_figs)),
+        'solution': ('РЕШЕНИЕ' + (f' · {kim}' if kim else ''), 'brandAccent', to_latex(task['solution'] or '', sol_figs) + ans_box),
     }
     paths = {}
-    for name, (header, body) in parts.items():
-        doc = DOC % {'width': TEXT_WIDTH, 'preamble': preamble, 'extra': EXTRA_PREAMBLE,
-                     'header': header + '\\par\\vspace{0.3em}', 'body': body, 'footer': foot}
+    for name, (title, accent, body) in parts.items():
+        content = th['doc'] % {'title': title, 'tag': tag, 'accent': accent, 'body': body, 'site': tex_escape(site_label)}
+        doc = DOC % {'width': TEXT_WIDTH, 'preamble': preamble, 'extra': extra, 'content': content}
         out = os.path.join(out_dir, f"{task['id']}_{name}.png")
         with tempfile.TemporaryDirectory() as tmp:
             try:

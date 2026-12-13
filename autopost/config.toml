@@ -30,6 +30,8 @@ enabled = false
 group_id = 0
 
 [post]
+# оформление картинок: card (тёмная шапка-карточка), minimal (полоса слева, текст с засечками), notebook (тетрадь в клетку)
+theme = "card"
 site_url = "https://yasackowalex-cmd.github.io/mini-app-tg/"
 hashtags = "#ЕГЭ #разбор_задач"
 # разделы по кругу; один и тот же раздел два раза подряд не берётся.
