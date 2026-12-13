@@ -21,13 +21,13 @@ latest = "21:00"
 
 [telegram]
 # ID канала: "@имя_канала" для публичного или число вида -1001234567890 для закрытого (в кавычках)
-test_channel = ""
+test_channel = "@physics_is_phun"
 channel = ""
 
 [vk]
-enabled = false
+enabled = true
 # ID группы ВК — число из адреса vk.com/club123456 (без минуса)
-group_id = 0
+group_id = 228291300
 
 [post]
 # оформление картинок: card (тёмная шапка-карточка), minimal (полоса слева, текст с засечками), notebook (тетрадь в клетку)
