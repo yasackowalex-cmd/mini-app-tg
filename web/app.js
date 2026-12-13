@@ -322,7 +322,7 @@
   }
 
   // ---- Подборка: задачи для печати в PDF и для ДЗ ----
-  const PICK_ALL_MAX = 100;
+  const PICK_ALL_MAX = 200;   // «Добавить найденные» видна, если найдено не больше стольких задач
 
   function markPick(el, t) {
     const on = pick.get().includes(t.id), b = el.querySelector('[data-pick]');
