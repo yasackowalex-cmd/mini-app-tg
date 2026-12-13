@@ -306,7 +306,7 @@ def cmd_due(cfg, now):
 def build(cfg, st, tasks, task_id):
     """Выбрать задачу и собрать картинки. → (задача, раздел, картинки, пропущенные {id: ошибка})."""
     os.makedirs(PREVIEW, exist_ok=True)
-    label = cfg['post']['site_url'].split('://')[-1].rstrip('/')
+    label = ''   # адрес сайта на картинках не пишем (просьба автора)
     if task_id:
         t = next((x for x in tasks if x['id'] == task_id), None)
         if not t:
