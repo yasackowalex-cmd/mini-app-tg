@@ -1,12 +1,12 @@
 ---
 id: fipi_9BA851
 exam: ЕГЭ
-kim: 23
+kim: 13
 section: Оптика
 theme: ЛИНЗЫ
 topic: 4.2
-level: П
-type: расчётная (часть 2)
+level: Б
+type: расчётная
 answer: "30"
 unit: "см"
 has_image: false
