@@ -25,8 +25,8 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
 
 ```latex
 \begin{tikzpicture}[x=0.12000cm, y=0.45000cm, every node/.style={font=\footnotesize}]
-  \foreach \x in {10,20,...,50} \draw[gray!35, thin] (\x,0) -- (\x,8);
-  \foreach \y in {2,4,...,8} \draw[gray!35, thin] (0,\y) -- (50,\y);
+  \foreach \x in {5,10,...,50} \draw[gray!35, thin] (\x,0) -- (\x,8);
+  \foreach \y in {1,2,...,8} \draw[gray!35, thin] (0,\y) -- (50,\y);
   \draw[-{Stealth[scale=0.8]}, thick] (0,0) -- (54,0) node[right] {$t$, мин};
   \draw[-{Stealth[scale=0.8]}, thick] (0,0) -- (0,8.96) node[above] {$N$, $10^{20}$};
   \draw[ultra thick, brandPrimary, domain=0:50, samples=120] plot (\x, {8*exp(-0.023105*\x)});
