@@ -1,0 +1,14 @@
+{
+ "test": {
+  "published": [],
+  "skipped": {},
+  "last_section": "",
+  "last_slot": ""
+ },
+ "prod": {
+  "published": [],
+  "skipped": {},
+  "last_section": "",
+  "last_slot": ""
+ }
+}

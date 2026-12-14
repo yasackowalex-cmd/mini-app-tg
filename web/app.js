@@ -78,7 +78,7 @@
 
   function writeHash(st) {
     // адрес вкладки «Уроки» (#lessons, #lesson=<тема>) ведёт lesson.js
-    if (tab !== 'bank') return;
+    if (tab !== 'bank' || (view && view.link)) return;   // #id=… не перетираем
     const p = new URLSearchParams();
     Object.entries(st).forEach(([k, v]) => { if (v) p.set(k, v); });
     const h = p.toString();
@@ -777,6 +777,11 @@
     $('q').value = st.q;
     fillSelects(st);
     const applyAll = () => { view = null; apply(); };
+    // #id=<id> — ссылка на одну задачу (посты в Telegram-канале): показываем только её
+    const linkView = () => {
+      const id = new URLSearchParams(location.hash.slice(1)).get('id');
+      return id && byId[id] ? { plain: true, link: true, title: 'Задача по ссылке', ids: [id] } : null;
+    };
     FILTERS.forEach(f => $(f.el).addEventListener('change', applyAll));
     let timer;
     $('q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(applyAll, 250); });
@@ -808,9 +813,11 @@
       const h = readHash();
       $('q').value = h.q;
       fillSelects(h);
-      applyAll();
+      view = linkView();
+      apply();
     });
     if (window.lessonView) window.lessonView.route();   // #lesson=… сразу открывает вкладку «Уроки»
+    view = linkView();
     apply();
     document.addEventListener('tg-progress', onProgress);
     if (prog()) onProgress();
