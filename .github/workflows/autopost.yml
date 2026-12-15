@@ -1,5 +1,8 @@
 # Автопостинг задачи в Telegram-канал (и группу ВК).
-# Запускается каждые полчаса, но публикует только когда пора по autopost/config.toml
+# Расписание GitHub (cron ниже) срабатывает ненадёжно: GitHub пропускает большую часть запусков.
+# Поэтому основной запуск — внешний: задача по расписанию вызывает этот workflow через API
+# с scheduled=true и dry_run=false. Cron оставлен как запасной.
+# Публикует только когда пора по autopost/config.toml
 # (дни, окно времени, часовой пояс). Остальные запуски заканчиваются за несколько секунд.
 # Ручной запуск: вкладка Actions → «Автопостинг задачи» → Run workflow.
 name: Автопостинг задачи
@@ -17,6 +20,10 @@ on:
         description: 'id задачи (пусто — выбрать по правилам)'
         type: string
         default: ''
+      scheduled:
+        description: 'Как запуск по расписанию: опубликовать, только если пора по config.toml и сегодня поста ещё не было'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -36,8 +43,9 @@ jobs:
         id: due
         env:
           EVENT: ${{ github.event_name }}
+          SCHEDULED: ${{ inputs.scheduled }}
         run: |
-          if [ "$EVENT" = "workflow_dispatch" ]; then
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$SCHEDULED" != "true" ]; then
             echo "due=true" >> "$GITHUB_OUTPUT"
           else
             python3 -I autopost/autopost.py due >> "$GITHUB_OUTPUT"
@@ -59,9 +67,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           DRY_RUN: ${{ inputs.dry_run }}
           TASK_ID: ${{ inputs.task }}
+          SCHEDULED: ${{ inputs.scheduled }}
         run: |
           args=()
-          if [ "$EVENT" = "schedule" ]; then args+=(--scheduled); fi
+          if [ "$EVENT" = "schedule" ] || [ "$SCHEDULED" = "true" ]; then args+=(--scheduled); fi
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ -n "$TASK_ID" ]; then args+=(--task "$TASK_ID"); fi
           python3 -I autopost/autopost.py post "${args[@]}"
