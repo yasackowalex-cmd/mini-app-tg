@@ -11,7 +11,7 @@ answer: "1"
 unit: ""
 has_image: false
 author_task: false
-tags: [МЕХАНИКА, МЕХАНИКА, АРХИМЕД]
+tags: [МЕХАНИКА, А, Р, Х, И, М, Е, Д]
 source: Открытый банк заданий ФИПИ, ОГЭ (задание EBF298)
 ---
 
