@@ -11,7 +11,7 @@ answer: "1"
 unit: ""
 has_image: false
 author_task: false
-tags: [МЕХАНИКА, МЕХАНИКА, ЗВУК]
+tags: [МЕХАНИКА, З, В, У, К]
 source: Открытый банк заданий ФИПИ, ОГЭ (задание 3DB014)
 ---
 
