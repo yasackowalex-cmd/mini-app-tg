@@ -30,25 +30,26 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
 
 ```latex
 \begin{tikzpicture}[scale=1, every node/.style={font=\small}]
-  \draw[thick, fill=white] (0,-3.30) rectangle (1.3,1.4);
-  \node at (0.25,1.15) {Н};
-  \draw[decorate, decoration={coil, aspect=0.5, segment length=0.08cm, amplitude=3pt}] (0.65,1.4) -- (0.65,0.05);
-  \draw[thick] (0.65,0.00) -- (0.65,-3.30) -- (0.65,-3.60) arc (90:-200:0.12);
-  \draw[thick, fill=brandSecondary!60] (0.45,0.00) -- (0.65,0.07) -- (0.85,0.00) -- (0.65,-0.07) -- cycle;
-  \draw (0.35,0.00) -- (0.95,0.00);
-  \node[left, font=\footnotesize] at (0.33,0.00) {0};
-  \draw (0.50,-0.38) -- (0.80,-0.38);
-  \draw (0.35,-0.75) -- (0.95,-0.75);
-  \node[left, font=\footnotesize] at (0.33,-0.75) {2};
-  \draw (0.50,-1.12) -- (0.80,-1.12);
-  \draw (0.35,-1.50) -- (0.95,-1.50);
-  \node[left, font=\footnotesize] at (0.33,-1.50) {4};
-  \draw (0.50,-1.88) -- (0.80,-1.88);
-  \draw (0.35,-2.25) -- (0.95,-2.25);
-  \node[left, font=\footnotesize] at (0.33,-2.25) {6};
-  \draw (0.50,-2.62) -- (0.80,-2.62);
-  \draw (0.35,-3.00) -- (0.95,-3.00);
-  \node[left, font=\footnotesize] at (0.33,-3.00) {8};
+  \draw[thick, fill=white] (0,-3.30) rectangle (1.6,1.4);
+  \node at (1.3,1.15) {Н};
+  \draw[decorate, decoration={coil, aspect=0.5, segment length=0.090cm, amplitude=3pt}] (0.4,1.4) -- (0.4,0.02);
+  \draw[thick] (0.4,0.00) -- (0.4,-3.60) arc (90:-200:0.12);
+  \draw[thick] (0.4,0.00) -- (0.75,0.00);
+  \draw[thick, fill=brandSecondary!60] (0.62,0.00) -- (0.82,0.07) -- (1.02,0.00) -- (0.82,-0.07) -- cycle;
+  \draw (0.62,0.00) -- (1.02,0.00);
+  \node[right, font=\footnotesize] at (1.05,0.00) {0};
+  \draw (0.72,-0.38) -- (0.92,-0.38);
+  \draw (0.62,-0.75) -- (1.02,-0.75);
+  \node[right, font=\footnotesize] at (1.05,-0.75) {2};
+  \draw (0.72,-1.12) -- (0.92,-1.12);
+  \draw (0.62,-1.50) -- (1.02,-1.50);
+  \node[right, font=\footnotesize] at (1.05,-1.50) {4};
+  \draw (0.72,-1.88) -- (0.92,-1.88);
+  \draw (0.62,-2.25) -- (1.02,-2.25);
+  \node[right, font=\footnotesize] at (1.05,-2.25) {6};
+  \draw (0.72,-2.62) -- (0.92,-2.62);
+  \draw (0.62,-3.00) -- (1.02,-3.00);
+  \node[right, font=\footnotesize] at (1.05,-3.00) {8};
 \end{tikzpicture}
 ```
 
