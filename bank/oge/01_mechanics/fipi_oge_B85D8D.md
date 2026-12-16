@@ -34,6 +34,7 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
 ```latex
 \begin{tikzpicture}[scale=0.75, every node/.style={font=\small}]
   \begin{scope}[xshift=0cm]
+  \fill[brandPrimary!20] (-0.85,0) rectangle (0.85,1.75);
   \draw[fill=brandSecondary!30] (-0.55,5.9) rectangle (0.55,6.1); \draw[fill=brandSecondary!30] (-0.55,3.5) rectangle (0.55,3.7);
   \draw (-0.4,3.7) -- (-0.4,5.9); \draw (0.4,3.7) -- (0.4,5.9);
   \foreach \k in {0,...,7} \draw[brandSecondary] (0.22,4.1+0.2*\k) -- (0.32,4.1+0.2*\k);
@@ -42,7 +43,6 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
   \draw[very thick] (-0.3,4.65) -- (0.3,4.65);
   \draw (0,4.65) -- (0,3.2); \draw (0,3.2) arc (90:-180:0.1);
   \draw (0,1.4) -- (0,3.0);
-  \fill[brandPrimary!20] (-0.85,0) rectangle (0.85,1.75);
   \draw[thick] (-0.85,2.0) -- (-0.85,0) -- (0.85,0) -- (0.85,2.0);
   \draw[thick, fill=white, fill opacity=0.5] (-0.25,0.4) rectangle (0.25,1.4);
   \foreach \k in {1,...,6} \draw[brandSecondary] (-0.05,0.4+0.14*\k) -- (0.15,0.4+0.14*\k);
@@ -51,6 +51,7 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
   \end{scope}
   \node at (0,-0.5) {Опыт 1};
   \begin{scope}[xshift=3.2cm]
+  \fill[brandPrimary!20] (-0.85,0) rectangle (0.85,1.75);
   \draw[fill=brandSecondary!30] (-0.55,5.9) rectangle (0.55,6.1); \draw[fill=brandSecondary!30] (-0.55,3.5) rectangle (0.55,3.7);
   \draw (-0.4,3.7) -- (-0.4,5.9); \draw (0.4,3.7) -- (0.4,5.9);
   \foreach \k in {0,...,7} \draw[brandSecondary] (0.22,4.1+0.2*\k) -- (0.32,4.1+0.2*\k);
@@ -59,7 +60,6 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
   \draw[very thick] (-0.3,5.0) -- (0.3,5.0);
   \draw (0,5.0) -- (0,3.2); \draw (0,3.2) arc (90:-180:0.1);
   \draw (0,1.4) -- (0,3.0);
-  \fill[brandPrimary!20] (-0.85,0) rectangle (0.85,1.75);
   \draw[thick] (-0.85,2.0) -- (-0.85,0) -- (0.85,0) -- (0.85,2.0);
   \draw[thick, fill=white, fill opacity=0.5] (-0.25,0.4) rectangle (0.25,1.4);
   \foreach \k in {1,...,6} \draw[brandSecondary] (-0.05,0.4+0.14*\k) -- (0.15,0.4+0.14*\k);
