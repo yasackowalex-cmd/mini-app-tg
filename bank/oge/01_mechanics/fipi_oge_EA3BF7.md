@@ -38,7 +38,7 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
     \draw (0,-0.18) rectangle (8.6,0);
     \foreach \i in {1,...,17} \draw (\i*0.5,-0.18) -- (\i*0.5,0);
     \foreach \p in {0,1,4,9,16} \draw[thick, fill=white] (0.25+\p*0.5,0.2) circle (0.2);
-    \draw[decorate, decoration={brace, amplitude=3pt, mirror}] (0.25,-0.25) -- (0.75,-0.25) node[midway, below=3pt] {5 см};
+    \draw[decorate, decoration={brace, amplitude=3pt, mirror}] (0,-0.25) -- (0.5,-0.25) node[midway, below=3pt] {5 см};
   \end{scope}
 \end{tikzpicture}
 ```
