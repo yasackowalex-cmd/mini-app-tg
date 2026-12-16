@@ -6,9 +6,17 @@
   "last_slot": ""
  },
  "prod": {
-  "published": [],
+  "published": [
+   {
+    "id": "fipi_523C36",
+    "section": "Механика",
+    "kim": 4,
+    "date": "2026-12-16 18:06",
+    "tg_message_id": 683
+   }
+  ],
   "skipped": {},
-  "last_section": "",
+  "last_section": "Механика",
   "last_slot": ""
  }
 }
