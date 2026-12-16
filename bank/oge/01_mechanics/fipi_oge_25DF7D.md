@@ -39,7 +39,7 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
   \draw[thick, fill=brandSecondary!45] (0.8200000000000001,2.45) rectangle (1.18,2.8);
   \draw[thick] (1.0,2.8) -- (1.0,2.9) arc (-90:180:0.08);
   \draw[thick] (2.0,2.22) -- (2.3,2.22);
-  \draw[decorate, decoration={coil, aspect=0.4, segment length=0.08cm, amplitude=2pt}] (2.3,2.22) -- (3.50,2.22);
+  \draw[decorate, decoration={coil, aspect=0.4, segment length=0.096cm, amplitude=2pt}] (2.3,2.22) -- (3.50,2.22);
   \draw[thick] (3.50,2.05) -- (3.50,2.39);
   \draw[thick] (2.2,2.02) rectangle (5.6,2.42);
   \foreach \k in {0,...,10} \draw (2.5+0.3*\k,2.42) -- (2.5+0.3*\k,2.32);
@@ -52,7 +52,7 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
   \draw[thick, fill=brandSecondary!45] (0.8200000000000001,0.45) rectangle (1.18,0.8);
   \draw[thick] (1.0,0.8) -- (1.0,0.9) arc (-90:180:0.08);
   \draw[thick] (2.0,0.22) -- (2.3,0.22);
-  \draw[decorate, decoration={coil, aspect=0.4, segment length=0.08cm, amplitude=2pt}] (2.3,0.22) -- (4.90,0.22);
+  \draw[decorate, decoration={coil, aspect=0.4, segment length=0.208cm, amplitude=2pt}] (2.3,0.22) -- (4.90,0.22);
   \draw[thick] (4.90,0.05) -- (4.90,0.39);
   \draw[thick] (2.2,0.02) rectangle (5.6,0.42);
   \foreach \k in {0,...,10} \draw (2.5+0.3*\k,0.42) -- (2.5+0.3*\k,0.32);
