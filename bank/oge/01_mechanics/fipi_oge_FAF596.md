@@ -11,7 +11,7 @@ answer: "1"
 unit: ""
 has_image: true
 author_task: false
-tags: [МЕХАНИКА, П, Р, И, Б, О, Р, Ы]
+tags: [МЕХАНИКА, ПРИБОРЫ]
 source: Открытый банк заданий ФИПИ, ОГЭ (задание FAF596)
 ---
 

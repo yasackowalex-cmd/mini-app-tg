@@ -11,7 +11,7 @@ answer: "1"
 unit: ""
 has_image: false
 author_task: false
-tags: [МЕХАНИКА, И, Н, Е, Р, Ц, И, Я]
+tags: [МЕХАНИКА, ИНЕРЦИЯ]
 source: Открытый банк заданий ФИПИ, ОГЭ (задание E867E1)
 ---
 
