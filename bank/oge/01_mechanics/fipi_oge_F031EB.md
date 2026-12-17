@@ -11,7 +11,7 @@ answer: "3"
 unit: ""
 has_image: false
 author_task: false
-tags: [МЕХАНИКА, А, Р, Х, И, М, Е, Д]
+tags: [МЕХАНИКА, АРХИМЕД]
 source: Открытый банк заданий ФИПИ, ОГЭ (задание F031EB)
 ---
 

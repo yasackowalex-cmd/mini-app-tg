@@ -11,7 +11,7 @@ answer: "2"
 unit: ""
 has_image: true
 author_task: false
-tags: [МЕХАНИКА, И, Н, Е, Р, Ц, И, Я]
+tags: [МЕХАНИКА, ИНЕРЦИЯ]
 source: Открытый банк заданий ФИПИ, ОГЭ (задание AF55A5)
 ---
 

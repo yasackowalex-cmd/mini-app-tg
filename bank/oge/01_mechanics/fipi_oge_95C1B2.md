@@ -11,7 +11,7 @@ answer: "4"
 unit: ""
 has_image: false
 author_task: false
-tags: [МЕХАНИКА, З, В, У, К]
+tags: [МЕХАНИКА, ЗВУК]
 source: Открытый банк заданий ФИПИ, ОГЭ (задание 95C1B2)
 ---
 
