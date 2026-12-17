@@ -61,6 +61,18 @@
     const sols = tasks.map((t, i) => [t, i]).filter(([t]) => t.solution);
     $('solutions').innerHTML = opt('sol') && sols.length ? `<h2>Решения</h2>${
       sols.map(([t, i]) => `<div class="psol"><h3>Задача ${i + 1}</h3><div class="cond">${solutionHtml(t)}</div></div>`).join('')}` : '';
+    // на листе все рисунки грузим сразу: «ленивые» картинки за экраном браузер при печати
+    // не успевает загрузить, и в бумаге/PDF на их месте пусто
+    document.querySelectorAll('.sheet img').forEach(img => { img.loading = 'eager'; });
+  }
+
+  // печать только после загрузки всех рисунков листа
+  function whenImagesReady() {
+    const imgs = [...document.querySelectorAll('.sheet img')].filter(img => !img.complete);
+    return Promise.all(imgs.map(img => new Promise(ok => {
+      img.addEventListener('load', ok, { once: true });
+      img.addEventListener('error', ok, { once: true });
+    })));
   }
 
   $('tasks').addEventListener('click', e => {
@@ -73,7 +85,11 @@
   });
   OPTS.forEach(k => $('o-' + k).addEventListener('change', render));
   $('title').addEventListener('input', render);
-  $('print').addEventListener('click', () => window.print());
+  $('print').addEventListener('click', () => {
+    const b = $('print');
+    b.disabled = true;
+    whenImagesReady().then(() => { b.disabled = false; window.print(); });
+  });
   $('copy').addEventListener('click', () => {
     const ok = () => { $('msg').textContent = 'Ссылка скопирована'; };
     if (navigator.clipboard) navigator.clipboard.writeText(location.href).then(ok, () => { $('msg').textContent = location.href; });
