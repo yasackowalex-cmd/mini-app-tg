@@ -13,10 +13,17 @@
     "kim": 4,
     "date": "2026-12-16 18:06",
     "tg_message_id": 683
+   },
+   {
+    "id": "dem26_v12_n8",
+    "section": "МКТ и термодинамика",
+    "kim": 8,
+    "date": "2026-12-17 15:15",
+    "tg_message_id": 685
    }
   ],
   "skipped": {},
-  "last_section": "Механика",
-  "last_slot": ""
+  "last_section": "МКТ и термодинамика",
+  "last_slot": "2026-12-17"
  }
 }
