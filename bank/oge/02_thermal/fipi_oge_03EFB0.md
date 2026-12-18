@@ -31,7 +31,22 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
 
 ## Рисунок (TikZ)
 
-
+```latex
+\begin{tikzpicture}[scale=1, every node/.style={font=\small}]
+  \fill[brandPrimary!20] (0,0) rectangle (1.6,1.6);
+  \draw[thick] (0,2.6) -- (0,0) -- (1.6,0) -- (1.6,2.6);
+  \draw[thick] (-0.1,2.6) -- (1.7,2.6);
+  \draw[brandSecondary!70] (0,1.6) -- (1.6,1.6);
+  \foreach \u in {0.25,0.5,...,1.4} \draw[-{Stealth[length=3pt]}, brandSecondary] (0+\u,1.65) -- (0+\u,2.05);
+  \node at (0.8,0.8) {Вода};
+  \fill[brandPrimary!20] (2.4,0) rectangle (4.0,1.6);
+  \draw[thick] (2.4,2.6) -- (2.4,0) -- (4.0,0) -- (4.0,2.6);
+  \draw[thick] (2.3,2.6) -- (4.1,2.6);
+  \draw[brandSecondary!70] (2.4,1.6) -- (4.0,1.6);
+  \foreach \u in {0.25,0.5,...,1.4} \draw[-{Stealth[length=3pt]}, brandSecondary] (2.4+\u,1.65) -- (2.4+\u,2.05);
+  \node at (3.2,0.8) {Эфир};
+\end{tikzpicture}
+```
 
 ## Подсказка
 
