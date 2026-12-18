@@ -100,7 +100,7 @@ function hwCode(): string {
   return Array.from(b, x => HW_ABC[x % HW_ABC.length]).join('');
 }
 const cleanIds = (a: unknown): string[] | null =>
-  Array.isArray(a) && a.length >= 1 && a.length <= 60 && a.every(x => typeof x === 'string' && x.length > 0 && x.length <= 100)
+  Array.isArray(a) && a.length >= 1 && a.length <= 200 && a.every(x => typeof x === 'string' && x.length > 0 && x.length <= 100)
     ? [...new Set(a as string[])] : null;
 
 // Код личной ссылки учителя: из его Telegram id и BOT_TOKEN, поэтому хранить его не нужно, а подобрать нельзя.
