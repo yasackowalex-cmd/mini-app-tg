@@ -25,7 +25,8 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
 
 ```latex
 \begin{tikzpicture}[every node/.style={font=\small}]
-  \foreach \v in {1,2,...,6} { \draw[brandSecondary!30] (0,{\v*0.5}) -- (3.2,{\v*0.5}); \node[left] at (0,{\v*0.5}) {\v}; }
+  \foreach \v in {1,...,6} { \draw[brandSecondary!30] (0,{\v*0.5}) -- (3.2,{\v*0.5}); \draw (-0.08,{\v*0.5}) -- (0,{\v*0.5}); }
+  \foreach \v in {1,2,...,6} \node[left] at (-0.05,{\v*0.5}) {\v};
   \draw[fill=brandPrimary!35] (0.6,0) rectangle (1.4,1.5); \draw[fill=brandPrimary!35] (1.9,0) rectangle (2.7,3);
   \draw[thick] (3.3,0) -- (0,0);
   \draw[-{Stealth}, thick] (0,0) -- (0,3.5) node[above] {$Q$, кДж};
