@@ -20,10 +20,17 @@
     "kim": 8,
     "date": "2026-12-17 15:15",
     "tg_message_id": 685
+   },
+   {
+    "id": "fipi_27c6c4",
+    "section": "Электродинамика",
+    "kim": 20,
+    "date": "2026-12-19 18:52",
+    "tg_message_id": 687
    }
   ],
   "skipped": {},
-  "last_section": "МКТ и термодинамика",
-  "last_slot": "2026-12-17"
+  "last_section": "Электродинамика",
+  "last_slot": "2026-12-19"
  }
 }
