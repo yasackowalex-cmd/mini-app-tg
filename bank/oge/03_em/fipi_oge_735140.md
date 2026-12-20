@@ -44,10 +44,9 @@ source: Открытый банк заданий ФИПИ, ОГЭ (задани�
 \begin{tikzpicture}[scale=1.6, every node/.style={font=\normalsize}]
   \draw[thick] (0,0) -- (0,1.2) -- (0.5,1.2);
   \draw[thick, fill=white] (0.5,1.07) rectangle (1.3,1.33);
-  \draw[thick] (0.25,1.2) -- (0.25,1.75) -- (0.9,1.75);
+  \draw[thick] (0.9,1.75) -- (1.55,1.75) -- (1.55,1.2);
   \draw[thick, -{Stealth}] (0.9,1.75) -- (0.9,1.35);
-  \fill (0.25,1.2) circle (1.5pt);
-  \draw[thick] (1.3,1.2) -- (1.75,1.2);
+  \draw[thick] (1.55,1.2) -- (1.75,1.2);
   \draw[thick, fill=white] (2.0,1.2) circle (0.25) node {\small A};
   \draw[thick] (2.25,1.2) -- (2.95,1.2);
   \draw[thick, fill=white] (2.95,1.09) rectangle (3.75,1.31);
