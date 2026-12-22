@@ -636,7 +636,7 @@
       // в плане только ДЗ выбранного экзамена
       const ex = window.taskRender.hwExam(hw.task_ids);
       if (ex && ex !== EXAM) return;
-      const L = window.lessonByHw ? window.lessonByHw(hw.task_ids) : null;
+      const L = window.lessonByHw ? window.lessonByHw(hw.task_ids, hw.title) : null;
       const ids = L ? hw.task_ids : hw.task_ids.filter(id => byId[id]);
       // ДЗ из урока — общий прогресс с уроком: считаются все верные ответы, и до выдачи
       const left = ids.filter(id => !okSince(id, L ? 0 : since));

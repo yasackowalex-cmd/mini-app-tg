@@ -142,6 +142,45 @@
         <span class="hwa"><button class="btn solid" type="button" data-ls="go">Задать</button></span><span class="msg small"></span></div>`;
   }
   document.addEventListener('tg-progress', renderTeach);
+
+  // ---- режим занятия (web/class.js): учителю — задачи занятия на весь экран и доска ----
+  // Кнопку видит учитель в Телеграме и тот, кто уже открывал режим занятия в этом браузере (ссылкой).
+  // Это не защита: задачи занятия — задачи открытого банка, адрес #class=<урок> откроется у любого.
+  const SITE = 'https://yasackowalex-cmd.github.io/mini-app-tg/';
+  const classTeacher = () => { try { return !!window.tgTeacher || localStorage.getItem('cmTeacher') === '1'; } catch (e) { return !!window.tgTeacher; } };
+  function renderClass() {
+    const box = $('lesson'), el = box.querySelector('.lclass'), L = list.find(x => x.id === box.dataset.topic);
+    if (!el || !L || !(L.class || []).length || !classTeacher()) return;
+    const inTg = !!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData);
+    el.hidden = false;
+    el.innerHTML = `<a class="btn solid orange" href="#class=${esc(L.id)}">Режим занятия</a>
+      ${inTg ? '<button class="btn" type="button" data-cl="copy">Ссылка для компьютера</button>' : ''}
+      <span class="small">задач: ${L.class.length}</span>`;
+  }
+  document.addEventListener('tg-progress', renderClass);
+  $('lesson').addEventListener('click', e => {
+    const b = e.target.closest('[data-cl="copy"]');
+    if (!b) return;
+    const url = SITE + '#class=' + $('lesson').dataset.topic;
+    const done = () => { b.textContent = 'Скопировано'; setTimeout(() => { b.textContent = 'Ссылка для компьютера'; }, 1500); };
+    if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, () => prompt('Ссылка:', url));
+    else prompt('Ссылка:', url);
+  });
+  let classLoad = null;
+  function openClass(L) {
+    if (!classLoad) classLoad = new Promise((ok, no) => {
+      const tpl = document.getElementById('class-src'), src = tpl && tpl.content.querySelector('script')?.getAttribute('src');
+      const sc = document.createElement('script');
+      sc.src = src || 'web/class.js';
+      sc.onload = ok; sc.onerror = () => { classLoad = null; no(); };
+      document.head.appendChild(sc);
+    });
+    Promise.all([classLoad, bankReady]).then(() => {
+      if (new URLSearchParams(location.hash.slice(1)).get('class') !== L.id) return;
+      const own = Object.fromEntries((L.tasks || []).map(t => [t.id, t]));
+      window.classMode.open(L, (L.class || []).map(id => own[id] || window.bankView.task(id)).filter(Boolean));
+    }).catch(() => {});
+  }
   $('lesson').addEventListener('click', e => {
     const b = e.target.closest('[data-ls]');
     if (!b) return;
@@ -198,9 +237,13 @@
   // «Урок 1.1.2. …», у ОГЭ — «Урок ОГЭ 1.1.2. …» (учитель видит ДЗ обоих экзаменов вместе)
   const lessonName = L => `Урок ${L.exam === 'ОГЭ' ? 'ОГЭ ' : ''}${L.topic}. ${L.title}`;
   window.lessonName = lessonName;
-  window.lessonByHw = ids => {
+  // title — название ДЗ: ДЗ урока потом дополняют, и выданное раньше ДЗ (прежний состав) узнаём по названию,
+  // если все его задачи ещё есть в ДЗ урока
+  window.lessonByHw = (ids, title) => {
     const key = [...ids].sort().join();
-    return list.find(L => L.hw.length && [...L.hw].sort().join() === key) || null;
+    return list.find(L => L.hw.length && [...L.hw].sort().join() === key)
+      || (title && ids.length && list.find(L => lessonName(L) === title && ids.every(id => L.hw.includes(id))))
+      || null;
   };
 
   // list — все уроки (ДЗ уроков ищут по нему), mine — уроки выбранного экзамена (список, «Предыдущий/Следующий»)
@@ -219,6 +262,7 @@
       ${L.keywords ? `<p class="lkw">${window.texToHtml(L.keywords).replace(/^<p>|<\/p>$/g, '')}</p>` : ''}
       ${videoHtml(L.video)}
       <details class="lconspect" open><summary>${esc(L.label || 'Конспект')}</summary><div class="cond">${L.conspect != null ? conspectHtml(L.conspect) : '<p class="status">Загружаю…</p>'}</div></details>
+      <div class="lclass" hidden></div>
       ${L.hw.length ? `<h3 class="lhw" id="lesson-hw">Домашнее задание</h3><div class="lteach" hidden></div><p class="lhw-res cnt" hidden></p><div class="lhw-list"><p class="status">Загружаю задачи…</p></div>` : ''}
       ${prev || next ? `<p class="lnext">${prev ? `<a class="btn" href="#lesson=${esc(prev.id)}">← Предыдущий<small>${esc(prev.topic)} ${esc(prev.title)}</small></a>` : '<span></span>'}${next ? `<a class="btn nx" href="#lesson=${esc(next.id)}">Следующий →<small>${esc(next.topic)} ${esc(next.title)}</small></a>` : '<span></span>'}</p>` : ''}`;
     box.querySelector('.lvsrc')?.addEventListener('click', e => {
@@ -237,6 +281,7 @@
     mountAnims(box);
     renderRes();
     renderTeach();
+    renderClass();
     if (L.hw.length) bankReady.then(() => {
       if (box.dataset.topic !== topic) return;
       const hw = box.querySelector('.lhw-list');
@@ -268,7 +313,9 @@
 
   // адрес → вкладка: #lessons или #lesson=<тема> открывают «Уроки» (true), остальное — не наше (false)
   function route() {
-    const h = location.hash.slice(1), topic = new URLSearchParams(h).get('lesson');
+    const h = location.hash.slice(1), cls = new URLSearchParams(h).get('class');
+    const topic = new URLSearchParams(h).get('lesson') || cls;
+    if (!cls && window.classMode) window.classMode.close();
     if (!topic && h !== 'lessons') return false;
     // урок другого экзамена (ссылка на урок ОГЭ, а выбран ЕГЭ, или наоборот) — переключаем экзамен
     const ex = topic && /^oge-/.test(topic) ? 'ОГЭ' : topic ? 'ЕГЭ' : null;
@@ -276,7 +323,12 @@
       try { localStorage.setItem('examKind', ex); location.reload(); return true; } catch (e) { /* без хранилища — откроем как есть */ }
     }
     window.setTab('lessons');
-    load.then(() => { show(topic); window.scrollTo(0, 0); });
+    load.then(() => {
+      show(topic);
+      renderClass();
+      const L = cls && list.find(x => x.id === cls);
+      if (L && (L.class || []).length) openClass(L); else window.scrollTo(0, 0);
+    });
     return true;
   }
 
@@ -289,7 +341,7 @@
   document.addEventListener('tab', e => {
     if (e.detail !== 'lessons') return;
     const t = $('lesson').dataset.topic;
-    if (!/^#lesson/.test(location.hash)) history.replaceState(null, '', t && !$('lesson').hidden ? '#lesson=' + t : '#lessons');
+    if (!/^#(lesson|class=)/.test(location.hash)) history.replaceState(null, '', t && !$('lesson').hidden ? '#lesson=' + t : '#lessons');
   });
 
   window.lessonView = { route };
