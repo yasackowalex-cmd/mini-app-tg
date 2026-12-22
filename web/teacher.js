@@ -219,7 +219,7 @@
   }
 
   // ученики ДЗ (с учётом фильтра класса) и их результат
-  const lessonOfHw = hw => (window.lessonByHw ? window.lessonByHw(hw.task_ids) : null);
+  const lessonOfHw = hw => (window.lessonByHw ? window.lessonByHw(hw.task_ids, hw.title) : null);
   function hwRows(hw) {
     const res = data.results[hw.id] || {}, g = $('t-grade').value;
     // ДЗ, заданное из урока, считаем как ДЗ урока: по всем ответам, прогресс общий с уроком
@@ -345,7 +345,7 @@
   }
 
   // порядок ДЗ: сначала обычные ДЗ (новые первыми), потом ДЗ уроков (и заданные из урока) в порядке курса
-  const lessonIdx = x => { const L = x.L || (x.hw && window.lessonByHw ? window.lessonByHw(x.hw.task_ids) : null);
+  const lessonIdx = x => { const L = x.L || (x.hw && window.lessonByHw ? window.lessonByHw(x.hw.task_ids, x.hw.title) : null);
     return L ? (lessons || []).findIndex(y => y.topic === L.topic) : -1; };
   const byLessonOrder = (a, b) => { const i = lessonIdx(a), j = lessonIdx(b);
     return (i >= 0) - (j >= 0) || (i >= 0 ? i - j : b.key - a.key); };

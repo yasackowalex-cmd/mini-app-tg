@@ -79,7 +79,7 @@
   window.hwPicker = picker;
 
   // ДЗ, составленное из ДЗ урока (задано из урока): у ученика открывается сам урок
-  const lessonOf = hw => window.lessonByHw ? window.lessonByHw(hw.task_ids) : null;
+  const lessonOf = hw => window.lessonByHw ? window.lessonByHw(hw.task_ids, hw.title) : null;
 
   function hwItem(hw) {
     const v = window.bankView, L = lessonOf(hw), own = id => L && (L.tasks || []).some(t => t.id === id);
