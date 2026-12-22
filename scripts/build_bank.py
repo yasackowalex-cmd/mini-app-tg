@@ -270,8 +270,13 @@ def main():
         # в списке уроков out/lessons.json только адрес этого файла с ?v=хеш
         with open(os.path.join(les_dir, lid + '.json'), 'w', encoding='utf-8', newline='\n') as fc:
             json.dump({'conspect': text}, fc, ensure_ascii=False, separators=(',', ':'))
+        # ДЗ дополнили: hw_old — состав до дополнения, hw_since — дата. Кто решил старое ДЗ до этой даты,
+        # тому ДЗ считается по старому составу, если так у него больше звёзд (taskRender.lessonHwIds)
+        extra = {}
+        if L.get('hw_old') and L.get('hw_since'):
+            extra = {'hw_old': [i for i in L['hw_old'] if i in hw], 'hw_since': str(L['hw_since'])}
         lessons.append({'id': lid, 'exam': exam, 'topic': L['topic'], 'title': L.get('title', ''), 'keywords': L.get('keywords', ''),
-                        'video': L.get('video') or [], 'hw': hw, 'label': L.get('label') or 'Конспект',
+                        'video': L.get('video') or [], 'hw': hw, **extra, 'label': L.get('label') or 'Конспект',
                         'conspect_url': versioned(les_dir, 'out/lessons/' + lid + '.json', lid + '.json'),
                         # свои задачи урока (темы, где в банке мало задач): только в уроке, в банк не попадают
                         'tasks': [{k: v for k, v in own[i].items() if k not in DROP_FIELDS} for i in hw if i in own]})
