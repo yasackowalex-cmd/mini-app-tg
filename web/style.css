@@ -732,3 +732,6 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 }
 /* кнопка режима занятия в уроке */
 .lclass { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+/* плашка «⏳ Не отправлено: N» (tg.js): ответы ждут связи; нажатие — отправить сейчас */
+.q-pending { display: block; margin-top: 4px; padding: 2px 10px; border: 0; border-radius: 999px; background: #FFD9D0; color: #7A1E0E; font: inherit; font-size: 12px; cursor: pointer; }
+.q-pending[hidden] { display: none; }
