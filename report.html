@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Отчёт об ученике · Саня дай сотку</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=PT+Sans:ital,wght@0,400;0,700;1,400&display=swap">
+<link rel="stylesheet" href="web/report.css?v=0526d22f">
+</head>
+<body>
+<!-- Отчёт для родителей: данные ученика приходят в адресе (#d=…) из кабинета учителя (web/teacher.js, reportData),
+     на сервер они не уходят. Рисует web/report.js. -->
+<div class="controls">
+  <button id="print" type="button" class="btn solid">Печать / сохранить PDF</button>
+  <button id="copy" type="button" class="btn">Скопировать ссылку</button>
+  <span id="copied" class="muted" hidden>Ссылка скопирована</span>
+</div>
+<main id="sheet" class="sheet"><p class="muted">Загружаю отчёт…</p></main>
+<script src="web/render.js?v=35ddbc05"></script>
+<script src="web/report.js?v=ed162e29"></script>
+</body>
+</html>

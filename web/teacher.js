@@ -52,7 +52,9 @@
   ['exams/variants.json', 'exams/variants_oge.json'].forEach(f => fetch(f, { cache: 'no-cache' }).then(r => r.json())
     .then(vs => { vs.forEach(v => { variantOf[v.ids.join()] = v.n; }); }).catch(() => {}));
   // пробник ОГЭ узнаём по числу заданий (22); его итог — отметка, а не тестовый балл
-  const isOgeExam = e => (e.task_ids || []).length === 22;
+  // у пробника, внесённого учителем (миграция 014), экзамен записан в kind
+  const isOgeExam = e => e.kind ? e.kind === 'ОГЭ' : (e.task_ids || []).length === 22;
+  const isExt = e => e.source === 'ext';
   const examRes = e => isOgeExam(e) ? `ОГЭ «${ogeMark(e.score)}»` : `${testScore(e.score)}`;
   // уроки (для ДЗ уроков): грузит lesson.js
   let lessons = null, lessonsAsked = false;
@@ -63,6 +65,7 @@
       .then(L => { lessons = (L || []).filter(l => (l.hw || []).length); if (data) render(); });
   }
   let firstLoad = true, data = null, loading = false, viewMode = 'students', openId = null, confirmDel = null, who = null, editId = null, sumOpen = false;
+  let exFormId = null; // у какого ученика открыта форма «Добавить пробник»
   const BOT = 'physics_is_phun_bot';
 
   // ---- вкладка «Кабинет учителя» (сами вкладки переключает app.js) ----
@@ -398,18 +401,76 @@
   // пробники ученика, новые сверху; isOgeExam — по числу заданий
   const exVal = (e, ex) => ex === 'ОГЭ' ? e.score : testScore(e.score);
   const examsOf = (s, ex) => data.exams.filter(e => String(e.tg_id) === String(s.tg_id) && isOgeExam(e) === (ex === 'ОГЭ'));
-  const asTrend = e => ({ ts: Math.floor(Date.parse(e.finished_at) / 1000), score: e.score, graded: e.graded, p1: e.p1, p2: e.p2 });
-  // динамика по экзамену ученика (линия баллов) и список всех его пробников (и ЕГЭ, и ОГЭ)
+  const asTrend = e => ({ ts: Math.floor(Date.parse(e.finished_at) / 1000), score: e.score, graded: e.graded, p1: e.p1, p2: e.p2, ext: isExt(e), title: e.title });
+  const has2 = e => Number.isInteger(e.p1) && Number.isInteger(e.p2);
+  const exPlace = e => isExt(e) ? esc(e.title || 'не в приложении') : variantOf[(e.task_ids || []).join()] ? `вариант ${variantOf[(e.task_ids || []).join()]}` : 'случайный';
+  // форма: пробник, написанный не в приложении (в школе, на курсах)
+  function exForm(s, kind) {
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    return `<div class="t-edit t-exf" data-kind="${kind}">
+      <label>Дата <input type="date" id="tx-date" value="${today}" max="${today}"></label>
+      <label>Экзамен <select id="tx-kind"><option${kind === 'ЕГЭ' ? ' selected' : ''}>ЕГЭ</option><option${kind === 'ОГЭ' ? ' selected' : ''}>ОГЭ</option></select></label>
+      <input id="tx-title" maxlength="60" placeholder="Где писали, например «Пробник в школе»">
+      <span class="tx-pts"><label>Часть 1 <input id="tx-p1" type="number" inputmode="numeric" min="0"></label>
+      <label>Часть 2 <input id="tx-p2" type="number" inputmode="numeric" min="0"></label>
+      <label>или всего <input id="tx-sum" type="number" inputmode="numeric" min="0"></label></span>
+      <span class="cnt" id="tx-res"></span>
+      <span class="hwa"><button class="btn" type="button" data-act="ex-save">Сохранить</button>
+      <button class="btn" type="button" data-act="ex-no">Отмена</button></span></div>`;
+  }
+  const exMax = kind => kind === 'ОГЭ' ? [23, 16] : [28, 17];
+  // разбор формы: { body } или { err }
+  function exRead(tgId) {
+    const kind = $('tx-kind').value, [m1, m2] = exMax(kind);
+    const num = id => { const v = $(id).value.trim(); return v === '' ? null : Number(v); };
+    const p1 = num('tx-p1'), p2 = num('tx-p2'), sum = num('tx-sum');
+    const ok = (v, m) => Number.isInteger(v) && v >= 0 && v <= m;
+    const body = { tg_id: Number(tgId), kind, date: $('tx-date').value, title: $('tx-title').value.trim() };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(body.date)) return { err: 'Укажите дату.' };
+    if (p1 !== null || p2 !== null) {
+      if (!ok(p1, m1) || !ok(p2 ?? 0, m2)) return { err: `Часть 1 — от 0 до ${m1}, часть 2 — от 0 до ${m2} первичных баллов.` };
+      return { body: { ...body, p1, p2: p2 ?? 0 } };
+    }
+    if (!ok(sum, m1 + m2)) return { err: `Укажите баллы: по частям или всего (от 0 до ${m1 + m2} первичных).` };
+    return { body: { ...body, score: sum } };
+  }
+  function exPreview() {
+    const box = $('tx-res');
+    if (!box) return;
+    const kind = $('tx-kind').value, v = id => $(id).value.trim();
+    const p = v('tx-p1') !== '' || v('tx-p2') !== '' ? Number(v('tx-p1') || 0) + Number(v('tx-p2') || 0) : v('tx-sum') !== '' ? Number(v('tx-sum')) : null;
+    box.textContent = p === null || !Number.isFinite(p) ? '' : kind === 'ОГЭ' ? `${p} из 39 · отметка «${ogeMark(p)}»` : `${p} из 45 · ${testScore(p)} тестовых`;
+  }
+  function exSave(tgId) {
+    const t = tg(), say = m => (t && t.showAlert ? t.showAlert(m) : alert(m));
+    const r = exRead(tgId);
+    if (r.err) { say(r.err); return; }
+    window.tgApi('exam_ext_add', r.body).then(res => {
+      if (!res || !res.exam) { say('Не получилось сохранить. Если не помогает: выполните в Supabase 014_exams_ext.sql и обновите код функции.'); return; }
+      data.exams.push(res.exam);
+      data.exams.sort((a, b) => Date.parse(b.finished_at) - Date.parse(a.finished_at));
+      exFormId = null;
+      render();
+    });
+  }
+  function exDel(tgId, fin) {
+    window.tgApi('exam_ext_del', { tg_id: Number(tgId), finished_at: fin }).then(res => {
+      if (!res) { const t = tg(); if (t && t.showAlert) t.showAlert('Не получилось удалить, попробуйте ещё раз.'); return; }
+      data.exams = data.exams.filter(e => !(String(e.tg_id) === String(tgId) && e.finished_at === fin));
+      render();
+    });
+  }
+  // динамика по экзамену ученика (линия баллов) и список всех его пробников (и ЕГЭ, и ОГЭ), внесённые учителем — с «×»
   function studentExams(s, kind) {
     const es = data.exams.filter(e => String(e.tg_id) === String(s.tg_id));
-    if (!es.length) return '';
-    const vn = e => variantOf[(e.task_ids || []).join()];
     const mine = examsOf(s, kind), other = kind === 'ОГЭ' ? 'ЕГЭ' : 'ОГЭ', theirs = examsOf(s, other);
     const trend = (mine.length ? examTrend(mine.map(asTrend), kind === 'ОГЭ') : '') +
       (theirs.length ? `${mine.length ? `<p class="small">${other}:</p>` : ''}${examTrend(theirs.map(asTrend), other === 'ОГЭ')}` : '');
-    return `<h4 class="t-h">Пробники</h4>${trend}<ul class="t-sub">${es.map(e => `<li><span>${day(e.finished_at)}${vn(e) ? `, вариант ${vn(e)}` : ', случайный'}${e.graded ? '' : ' <span class="cnt">вторая часть не оценена</span>'}</span>
-      <span class="cnt">${isOgeExam(e) ? `ОГЭ, отметка <b>${ogeMark(e.score)}</b> · ${e.score} из 39` : `<b>${testScore(e.score)}</b> тб · ${e.score} перв.`} (${e.p1} + ${e.p2})</span>${bar(isOgeExam(e) ? Math.round(e.score / 39 * 100) : testScore(e.score))}</li>`).join('')}</ul>
-      <p class="muted small">тб — тестовые баллы, перв. — первичные (часть 1 + часть 2). Вторую часть ученик оценивает сам по решению из банка.</p>`;
+    const form = exFormId === String(s.tg_id) ? exForm(s, kind)
+      : `<p class="hwa"><button class="btn" type="button" data-act="ex-add">+ Пробник не в приложении</button></p>`;
+    return `<h4 class="t-h">Пробники</h4>${trend}${es.length ? `<ul class="t-sub">${es.map(e => `<li><span>${day(e.finished_at)}, ${exPlace(e)}${e.graded ? '' : ' <span class="cnt">вторая часть не оценена</span>'}${isExt(e)
+        ? ` <button class="btn x" type="button" data-act="ex-del" data-fin="${esc(e.finished_at)}" title="Удалить" aria-label="Удалить">×</button>` : ''}</span>
+      <span class="cnt">${isOgeExam(e) ? `ОГЭ, отметка <b>${ogeMark(e.score)}</b> · ${e.score} из 39` : `<b>${testScore(e.score)}</b> тб · ${e.score} перв.`}${has2(e) ? ` (${e.p1} + ${e.p2})` : ''}</span>${bar(isOgeExam(e) ? Math.round(e.score / 39 * 100) : testScore(e.score))}</li>`).join('')}</ul>` : ''}${form}`;
   }
 
   // ---- прогресс: те же правила освоения номера, что у ученика в «Моём прогрессе» (app.js) ----
@@ -513,7 +574,8 @@
           <p class="legend"><span class="kc done"></span> освоен <span class="kc stale"></span> пора повторить <span class="kc work"></span> в работе <span class="kc none"></span> не начат</p>
           <p class="small">Прогноз: <b>${st.primary} из ${MAX_OF(st.ex)} / ${st.ex === 'ОГЭ' ? `«${ogeMark(st.primary)}»` : `${testScore(st.primary)} из 100`}</b></p>`
           : '<p class="muted small">Задач в Телеграме ещё не решал.</p>'}
-          ${achNote(s)}${p2Note(s)}${studentExams(s, st.ex)}<h4 class="t-h">Домашние задания</h4>${studentWork(s)}${myBtn(s)}</div>` : ''}</li>`;
+          ${achNote(s)}${p2Note(s)}${studentExams(s, st.ex)}<h4 class="t-h">Домашние задания</h4>${studentWork(s)}
+          <p class="hwa"><button class="btn" type="button" data-act="report">📄 Отчёт для родителей</button></p>${myBtn(s)}</div>` : ''}</li>`;
     }).join('');
     return summary + (list.length ? `<ul class="t-list">${rows}</ul>` : '<p class="status">Ничего не нашлось.</p>');
   }
@@ -570,6 +632,54 @@
     }).join('')}</ul>
     <p class="muted small"><b class="okc">зелёный</b> — с первой попытки, <b class="retryc">жёлтый</b> — после ошибки, 💡 — после подсказки, <b class="badc">красный</b> — только неверные ответы, <b class="partc">оранжевый</b> — решена частично, серый — не решал.</p>`;
   }
+  // ---- отчёт для родителей (report.html): снимок данных ученика уходит в адрес страницы (#d=…, base64url JSON),
+  // на сервер он не попадает — страница рисует отчёт сама, его можно распечатать, сохранить в PDF или переслать ссылкой
+  function reportData(s) {
+    const st = studentStats(s), B = window.bankStats, ex = st.ex, now = Date.now() / 1000;
+    const tnames = (B.topicsBy && B.topicsBy[ex]) || B.topics || {};
+    // по дням (номер дня от 1970 по местному времени): ответов и верных
+    const off = new Date().getTimezoneOffset() * 60, dayOf = ts => Math.floor((ts - off) / 86400);
+    const days = {}, secs = {};
+    st.log.forEach(([t, ok, ts]) => {
+      const d = days[dayOf(ts)] || (days[dayOf(ts)] = [dayOf(ts), 0, 0]);
+      d[1]++; if (ok) d[2]++;
+      const task = B.byId[t];
+      if (!task || !task.section) return;
+      const x = secs[task.section] || (secs[task.section] = { n: 0, ok: 0, solved: new Set() });
+      x.n++; if (ok) { x.ok++; x.solved.add(t); }
+    });
+    const topics = Object.entries(st.tp).filter(([, x]) => x.n >= WEAK_MIN)
+      .map(([c, x]) => [`${c} ${tnames[c] || ''}`.trim(), x.n, x.ok]);
+    const acc = x => x[2] / x[1];
+    const strong = topics.filter(x => acc(x) >= 0.8).sort((a, b) => acc(b) - acc(a) || b[1] - a[1]).slice(0, 4);
+    const weak = topics.filter(x => acc(x) < WEAK_ACC).sort((a, b) => acc(a) - acc(b) || b[1] - a[1]).slice(0, 4);
+    const ok = st.log.filter(e => e[1]).length;
+    studentWork(s);
+    const work = (workOf[s.tg_id] || []).filter(x => x.ex === ex || !x.ex);
+    return {
+      v: 1, name: name(s), grade: s.grade || '', ex, at: Math.floor(now),
+      fc: st.primary, done: st.done, nk: KIMS_OF(ex).length,
+      kims: KIMS_OF(ex).map(k => { const x = st.ks[k]; return [+k, x.state, x.n ? pc(x.acc) : -1, x.solved || 0]; }),
+      n: st.log.length, ok, solved: st.solved,
+      days: Object.values(days).sort((a, b) => a[0] - b[0]).slice(-400),
+      secs: Object.entries(secs).map(([nm, x]) => [nm, x.n, x.ok, x.solved.size]),
+      strong, weak,
+      exams: examsOf(s, ex).slice(0, 24).map(e => [Math.floor(Date.parse(e.finished_at) / 1000), e.score, has2(e) ? e.p1 : null, has2(e) ? e.p2 : null,
+        isExt(e) ? 1 : 0, isExt(e) ? (e.title || '') : variantOf[(e.task_ids || []).join()] ? `вариант ${variantOf[(e.task_ids || []).join()]}` : '']),
+      hw: work.slice(0, 40).map(x => [x.title, x.r.ok.length, x.ids.length, starsOf(x.r, x.ids.length)]),
+    };
+  }
+  const b64u = str => { const b = new TextEncoder().encode(str); let bin = ''; b.forEach(c => { bin += String.fromCharCode(c); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  function openReport(sid) {
+    const s = data.byId[sid];
+    if (!s || !window.bankStats) return;
+    const url = new URL('report.html#d=' + b64u(JSON.stringify(reportData(s))), location.href).href;
+    const t = tg();
+    // в Телеграме печать недоступна — отчёт открывается в браузере
+    if (t && t.initData && t.openLink) t.openLink(url); else window.open(url, '_blank');
+  }
+
   function render() {
     if (!data) return;
     document.querySelectorAll('#teacher [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === viewMode)));
@@ -661,8 +771,13 @@
     if (act === 'p2g') { gradeP2(id.slice(1), b.closest('[data-task]').dataset.task, +b.dataset.score); return; }
     if (act === 'go-check') { viewMode = 'check'; checkOpen.add(id.slice(1)); openId = null; render(); return; }
     if (act === 'lesson-open') { location.hash = '#lesson=' + id.slice(1); return; }
-    if (act === 'toggle') { openId = openId === id ? null : id; confirmDel = null; editId = null; render(); return; }
+    if (act === 'toggle') { openId = openId === id ? null : id; confirmDel = null; editId = null; exFormId = null; render(); return; }
     if (act === 'name-edit') { editId = id.slice(1); render(); return; }
+    if (act === 'ex-add') { exFormId = id.slice(1); render(); return; }
+    if (act === 'ex-no') { exFormId = null; render(); return; }
+    if (act === 'ex-save') { exSave(id.slice(1)); return; }
+    if (act === 'ex-del') { exDel(id.slice(1), b.dataset.fin); return; }
+    if (act === 'report') { openReport(id.slice(1)); return; }
     if (act === 'name-no') { editId = null; render(); return; }
     if (act === 'name-save') { saveName(id.slice(1)); return; }
     if (act === 'grp-save') { saveGroup(id.slice(1), b.closest('.t-grp').querySelector('[data-grp]')); return; }
@@ -683,4 +798,6 @@
   $('t-exam').addEventListener('change', () => { try { localStorage.setItem('tExam', exSel()); } catch (e) { /* только до перезагрузки */ } openId = null; render(); });
   $('t-who').addEventListener('change', () => { who = $('t-who').value; openId = null; render(); });
   $('t-q').addEventListener('input', render);
+  $('t-body').addEventListener('input', e => { if (e.target.closest('.t-exf')) exPreview(); });
+  $('t-body').addEventListener('change', e => { if (e.target.id === 'tx-kind') exPreview(); });
 })();

@@ -10,6 +10,8 @@
 //     все ученики (students) и журнал ответов каждого (logs: {tg_id: [[task_id, 1|0, unix-время], ...]} от новых к старым)
 //     и открытые подсказки и ответы каждого (rlogs: {tg_id: [[task_id, вид, unix-время], ...]}, без таблицы reveals — null);
 //   action "exam_save", started, finished (мс), task_ids, p1, p2, graded — итог пробного варианта ЕГЭ.
+//   action "exam_ext_add" (учитель), tg_id, date, kind, title, p1+p2 или score — пробник, написанный не в приложении (миграция 014);
+//     "exam_ext_del" (учитель), tg_id, finished_at — удалить такой пробник. В exams кабинета у них source 'ext', kind, title.
 // Учителя — секрет TEACHER_IDS (Telegram id через запятую).
 //   action "attempt", task_id, answer, correct — записать попытку;
 //   action "progress" — {"ok": true, "tasks": {"<task_id>": {"n": попыток, "ok": верных}},
@@ -193,11 +195,16 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     // достижения и псевдоним (миграция 011; без неё — null) и итоги пробников (для достижений за пробники)
     const { data: me, error: me_e } = await db.from('users').select('ach, nick').eq('tg_id', user.id).maybeSingle();
     const ach = me_e ? null : (me?.ach ?? []), nick = me_e ? null : (me?.nick ?? null);
-    const { data: exr, error: ex_e } = await db.from('exams').select('finished_at, score, graded, p1, p2, task_ids').eq('tg_id', user.id)
-      .order('finished_at', { ascending: false }).limit(1000);
-    // состав задач нужен сайту, чтобы отличить пробник ОГЭ (22 задания) от ЕГЭ и узнать номер варианта
-    const exams = ex_e ? null : (exr ?? []).map((r: any) => [Math.floor(Date.parse(r.finished_at) / 1000) || 0, r.score, r.graded,
-      r.p1, r.p2, r.task_ids ?? []]);
+    // пробники, внесённые учителем (миграция 014), — с названием и экзаменом; без миграции — прежний список
+    const exSel = (cols: string) => db.from('exams').select(cols).eq('tg_id', user.id).order('finished_at', { ascending: false }).limit(1000);
+    let { data: exr, error: ex_e } = await exSel('finished_at, score, graded, p1, p2, task_ids, source, kind, title');
+    if (ex_e) ({ data: exr, error: ex_e } = await exSel('finished_at, score, graded, p1, p2, task_ids'));
+    // состав задач нужен сайту, чтобы отличить пробник ОГЭ (22 задания) от ЕГЭ и узнать номер варианта;
+    // у внесённых учителем седьмой элемент — где писали, восьмой — экзамен
+    const exams = ex_e ? null : (exr ?? []).map((r: any) => {
+      const e = [Math.floor(Date.parse(r.finished_at) / 1000) || 0, r.score, r.graded, r.p1, r.p2, r.task_ids ?? []];
+      return r.source === 'ext' ? [...e, r.title || '', r.kind || 'ЕГЭ'] : e;
+    });
     // напоминания бота о серии (миграция 012); без неё — null, и сайт выключатель не показывает
     const { data: rm, error: rm_e } = await db.from('users').select('remind').eq('tg_id', user.id).maybeSingle();
     const remind = rm_e ? null : rm?.remind !== false;
@@ -379,6 +386,42 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     return [200, { ok: true, student: { tg_id, last_name, first_name, grade } }];
   }
 
+  if (action === 'exam_ext_add') {
+    // учитель вносит пробник, написанный не в приложении (миграция 014): дата (ГГГГ-ММ-ДД), экзамен, где писали,
+    // баллы за части (p1, p2) или только итог (score, первичный)
+    if (!isTeacher) return [403, { ok: false, error: 'forbidden' }];
+    const tg_id = Number(body.tg_id), kind = body.kind === 'ОГЭ' ? 'ОГЭ' : body.kind === 'ЕГЭ' ? 'ЕГЭ' : '';
+    const [m1, m2] = kind === 'ОГЭ' ? [23, 16] : [28, 17];
+    const int = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max;
+    const parts = body.p1 !== null && body.p1 !== undefined;
+    const title = String(body.title ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    const date = String(body.date ?? '');
+    const t = Date.parse(date + 'T12:00:00Z');
+    if (!Number.isSafeInteger(tg_id) || tg_id <= 0 || !kind || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !(t > Date.UTC(2020, 0, 1)) || t > Date.now() + 864e5 ||
+      (parts ? !int(body.p1, m1) || !int(body.p2, m2) : !int(body.score, m1 + m2))) return [400, { ok: false, error: 'bad request' }];
+    const score = parts ? (body.p1 as number) + (body.p2 as number) : body.score as number;
+    // время — полдень дня пробника плюс случайные секунды: ключ (tg_id, finished_at) не совпадёт с другим пробником того же дня
+    const finished_at = new Date(t + Math.floor(Math.random() * 3600) * 1000).toISOString();
+    const { error } = await db.from('exams').insert({
+      tg_id, finished_at, task_ids: [], p1: parts ? body.p1 : null, p2: parts ? body.p2 : null, graded: true, score,
+      source: 'ext', kind, title: title || null, added_by: user.id, updated_at: new Date().toISOString(),
+    });
+    if (error) return [500, { ok: false, error: 'db' }];
+    return [200, { ok: true, exam: { tg_id, finished_at, task_ids: [], p1: parts ? body.p1 : null, p2: parts ? body.p2 : null,
+      graded: true, score, source: 'ext', kind, title: title || null } }];
+  }
+
+  if (action === 'exam_ext_del') {
+    // удалить внесённый учителем пробник (пробники приложения так не удаляются)
+    if (!isTeacher) return [403, { ok: false, error: 'forbidden' }];
+    const tg_id = Number(body.tg_id), fin = String(body.finished_at ?? '');
+    if (!Number.isSafeInteger(tg_id) || !(Date.parse(fin) > 0)) return [400, { ok: false, error: 'bad request' }];
+    const { error } = await db.from('exams').delete().eq('tg_id', tg_id).eq('finished_at', new Date(fin).toISOString()).eq('source', 'ext');
+    if (error) return [500, { ok: false, error: 'db' }];
+    return [200, { ok: true }];
+  }
+
   if (action === 'hw_list') {
     // ученику — его ДЗ, учителю — ещё и заданные им
     const { data: links, error } = await db.from('homework_students').select('hw_id').eq('tg_id', user.id);
@@ -546,8 +589,10 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     if (error) return [500, { ok: false, error: 'db' }];
     const homework = (hws ?? []).sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
     // пробники всех учеников, новые первыми; без таблицы exams (миграция 004 не выполнена) — пустой список
-    const { data: ex } = await db.from('exams').select('tg_id, finished_at, started_at, task_ids, p1, p2, graded, score')
-      .order('finished_at', { ascending: false }).limit(5000);
+    // с миграцией 014 — и внесённые учителем (source 'ext', kind, title)
+    const exAll = (cols: string) => db.from('exams').select(cols).order('finished_at', { ascending: false }).limit(5000);
+    let { data: ex, error: exE } = await exAll('tg_id, finished_at, started_at, task_ids, p1, p2, graded, score, source, kind, title');
+    if (exE) ({ data: ex } = await exAll('tg_id, finished_at, started_at, task_ids, p1, p2, graded, score'));
     const exams = ex ?? [];
     let links: any[] = [];
     if (homework.length) {

@@ -323,6 +323,13 @@ p.cnt { white-space: normal; }
 .t-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .t-edit input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; flex: 1 1 8em; }
 .t-edit #te-grade { flex: 0 0 5em; }
+.t-exf label { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+.t-exf select { flex: 0 0 auto; }
+.t-exf input[type="date"] { flex: 0 0 auto; }
+.t-exf #tx-title { flex: 1 1 100%; }
+.t-exf .tx-pts { display: flex; flex-wrap: wrap; gap: 8px; }
+.t-exf .tx-pts input { flex: 0 0 4.5em; }
+.btn.x { padding: 2px 8px; font-size: 14px; margin-left: 6px; border-color: var(--line); color: var(--muted); }
 
 .foot { padding: 28px 16px 20px; text-align: center; font-size: 13px; }
 .foot a { color: var(--muted); text-decoration: none; }
@@ -664,6 +671,9 @@ html[data-bg="custom"] .top { background: rgba(5, 6, 14, .55); }
 .ex-chart { display: block; width: 100%; max-width: 480px; height: auto; margin: 6px 0; }
 .ex-chart path { fill: none; stroke: var(--blue); stroke-width: 2; }
 .ex-chart circle { fill: var(--blue); }
+.ex-chart circle.ext { fill: var(--card); stroke: var(--blue); stroke-width: 2; }
+.ex-leg .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--blue); display: inline-block; }
+.ex-leg .dot.ext { background: var(--card); border: 2px solid var(--blue); margin-left: 8px; }
 .ex-chart .g { stroke: var(--line); stroke-dasharray: 3 3; }
 .ex-chart text { font: 10px "PT Sans", sans-serif; fill: var(--muted); }
 .ex-chart text.v { font-weight: 700; fill: var(--text); font-size: 11px; }
