@@ -107,10 +107,12 @@
   // итог ученика по ДЗ урока (только в Телеграме, где есть журнал ответов): звёзды, как у ДЗ от учителя
   function hwRes(L) {
     if (!window.tgLog || !L.hw.length) return null;
-    const { lessonHwResult, hwStars } = window.taskRender;
-    const r = lessonHwResult(L.hw, window.tgLog, window.tgReveals || []);
-    const st = hwStars(L.hw.length, r.ok.length, r.help.length);
-    return { ok: r.ok.length, n: L.hw.length, st, note: st < 3 ? window.taskRender.retryNote(r.help, window.tgReveals || []) : '' };
+    const { lessonHwResult, lessonHwIds, hwStars } = window.taskRender, rv = window.tgReveals || [];
+    // ДЗ дополнили, а ученик решил его раньше — считаем по старому составу, новые задачи по желанию
+    const ids = lessonHwIds(L, window.tgLog, rv), r = lessonHwResult(ids, window.tgLog, rv);
+    const st = hwStars(ids.length, r.ok.length, r.help.length);
+    const more = ids === L.hw ? 0 : L.hw.length - ids.length;
+    return { ok: r.ok.length, n: ids.length, st, more, note: st < 3 ? window.taskRender.retryNote(r.help, rv) : '' };
   }
   function renderRes() {
     const box = $('lesson'), L = list.find(x => x.id === box.dataset.topic), el = box.querySelector('.lhw-res');
@@ -118,7 +120,7 @@
     if (el) {
       el.hidden = !r;
       const T = window.taskRender;
-      if (r) el.innerHTML = `${r.st ? `<span class="stars" title="${T.STARS_RULE}">${T.starsText(r.st)}</span> ` : ''}${r.ok === r.n ? `Все задачи решены.${r.note ? ' ' + r.note : ''}` : `Решено ${r.ok} из ${r.n}. ${T.STARS_RULE}`}`;
+      if (r) el.innerHTML = `${r.st ? `<span class="stars" title="${T.STARS_RULE}">${T.starsText(r.st)}</span> ` : ''}${r.ok === r.n ? `Все задачи решены.${r.note ? ' ' + r.note : ''}` : `Решено ${r.ok} из ${r.n}. ${T.STARS_RULE}`}${r.more ? ` ДЗ дополнено: ${r.more > 1 ? `№ ${L.hw.length - r.more + 1}–${L.hw.length}` : `№ ${L.hw.length}`} — по желанию.` : ''}`;
     }
     if (list.length && !$('lessons-list').hidden) renderList();
   }

@@ -647,8 +647,10 @@
     (lessonsList || []).forEach(L => {
       const e = (L.hw || []).length && log.find(e => L.hw.includes(e[0]));
       if (!e || now - e[2] > HW_FRESH_DAYS * 86400 || list.some(x => x.L === L)) return;
-      const left = L.hw.filter(id => !log.some(x => x[0] === id && x[1]));
-      if (left.length) list.push({ ts: e[2], title: window.lessonName ? window.lessonName(L) : `Урок ${L.topic}. ${L.title}`, ids: L.hw, left, total: L.hw.length, L });
+      // ДЗ дополнили после того, как ученик его сделал, — новые задачи не возвращают урок в план
+      const ids = window.taskRender.lessonHwIds(L, log, window.tgReveals || []);
+      const left = ids.filter(id => !log.some(x => x[0] === id && x[1]));
+      if (left.length) list.push({ ts: e[2], title: window.lessonName ? window.lessonName(L) : `Урок ${L.topic}. ${L.title}`, ids, left, total: ids.length, L });
     });
     const ord = L => (lessonsList || []).indexOf(L);
     return list.sort((a, b) => (!!a.L - !!b.L) || (a.L ? ord(a.L) - ord(b.L) : b.ts - a.ts));

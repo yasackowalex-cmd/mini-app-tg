@@ -170,6 +170,18 @@
     return { ok, help, retry: ok.filter(t => !first[t] && !help.includes(t)), bad: ids.filter(t => t in first && !(t in firstOk)) };
   }
 
+  // ДЗ урока дополнили новыми задачами (hw_old — состав до дополнения, hw_since — дата): ученику, который
+  // до этой даты решил старое ДЗ лучше, чем выходит по новому составу, ДЗ считается по старому —
+  // звёзды и «выполнено» не пропадают, новые задачи он решает по желанию. Остальным — новый состав.
+  // Счёт: звёзды, а при равных звёздах — решено ли всё.
+  function lessonHwIds(L, log, rv) {
+    if (!L || !L.hw_old || !L.hw_old.length || !L.hw_since) return L ? L.hw : [];
+    const since = Date.parse(L.hw_since) / 1000, before = (log || []).filter(e => e[2] < since);
+    const score = (ids, lg) => { const r = lessonHwResult(ids, lg, rv);
+      return hwStars(ids.length, r.ok.length, r.help.length) * 2 + (r.ok.length === ids.length ? 1 : 0); };
+    return before.length && score(L.hw_old, before) > score(L.hw, log || []) ? L.hw_old : L.hw;
+  }
+
   const answerHtml = t => t.answer ? texToHtml(t.answer).replace(/^<p>|<\/p>$/g, '') + (t.unit ? ' ' + t.unit : '') : 'нет в банке';
 
   // ---- Пробники: динамика баллов (ученик в «Прогрессе» и учитель в кабинете) ----
@@ -247,6 +259,6 @@
   // экзамен ученика по классу из анкеты: 9 класс — ОГЭ, остальные — ЕГЭ
   const gradeExam = g => /^\s*9(?!\d)/.test(g || '') ? 'ОГЭ' : 'ЕГЭ';
 
-  window.taskRender = { hwExam, examCounts, examBadge, gradeExam, loadSol, hasHint, hasSol, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2, hwStars, starsText, STARS_RULE, lessonHwResult, cleanSolved, retryAt, retryNote, RETRY_DAYS, isPartial,
+  window.taskRender = { hwExam, examCounts, examBadge, gradeExam, loadSol, hasHint, hasSol, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2, hwStars, starsText, STARS_RULE, lessonHwResult, lessonHwIds, cleanSolved, retryAt, retryNote, RETRY_DAYS, isPartial,
     examTrend, examRows, loadVariants, variantNo, TEST_SCALE };
 })();
