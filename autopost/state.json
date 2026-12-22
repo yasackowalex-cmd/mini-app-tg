@@ -27,10 +27,17 @@
     "kim": 20,
     "date": "2026-12-19 18:52",
     "tg_message_id": 687
+   },
+   {
+    "id": "fipi_2F5680",
+    "section": "Оптика",
+    "kim": 13,
+    "date": "2026-12-22 15:15",
+    "tg_message_id": 689
    }
   ],
   "skipped": {},
-  "last_section": "Электродинамика",
-  "last_slot": "2026-12-19"
+  "last_section": "Оптика",
+  "last_slot": "2026-12-22"
  }
 }
