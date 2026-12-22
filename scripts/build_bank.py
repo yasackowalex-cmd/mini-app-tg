@@ -266,15 +266,27 @@ def main():
         hw = [i for i in (L.get('hw') or []) if i in by_id or i in own]
         for i in set(L.get('hw') or []) - by_id - set(own):
             problems.append((rel, f'задачи ДЗ {i} нет ни в банке, ни в lessons/tasks'))
+        # задачи для режима занятия (учитель у доски): из банка, не из ДЗ
+        cls = [i for i in (L.get('class') or []) if i in by_id or i in own]
+        for i in set(L.get('class') or []) - by_id - set(own):
+            problems.append((rel, f'задачи занятия {i} нет ни в банке, ни в lessons/tasks'))
+        for i in set(cls) & set(hw):
+            problems.append((rel, f'задача {i} и в занятии, и в ДЗ'))
         # конспект — отдельным файлом out/lessons/<тема>.json (грузится, когда урок открыли);
         # в списке уроков out/lessons.json только адрес этого файла с ?v=хеш
         with open(os.path.join(les_dir, lid + '.json'), 'w', encoding='utf-8', newline='\n') as fc:
             json.dump({'conspect': text}, fc, ensure_ascii=False, separators=(',', ':'))
+        # ДЗ дополнили: hw_old — состав до дополнения, hw_since — дата. Кто решил старое ДЗ до этой даты,
+        # тому ДЗ считается по старому составу, если так у него больше звёзд (taskRender.lessonHwIds)
+        extra = {}
+        if L.get('hw_old') and L.get('hw_since'):
+            extra = {'hw_old': [i for i in L['hw_old'] if i in hw], 'hw_since': str(L['hw_since'])}
         lessons.append({'id': lid, 'exam': exam, 'topic': L['topic'], 'title': L.get('title', ''), 'keywords': L.get('keywords', ''),
-                        'video': L.get('video') or [], 'hw': hw, 'label': L.get('label') or 'Конспект',
+                        'video': L.get('video') or [], 'hw': hw, **extra, 'label': L.get('label') or 'Конспект',
                         'conspect_url': versioned(les_dir, 'out/lessons/' + lid + '.json', lid + '.json'),
                         # свои задачи урока (темы, где в банке мало задач): только в уроке, в банк не попадают
-                        'tasks': [{k: v for k, v in own[i].items() if k not in DROP_FIELDS} for i in hw if i in own]})
+                        **({'class': cls} if cls else {}),
+                        'tasks': [{k: v for k, v in own[i].items() if k not in DROP_FIELDS} for i in hw + cls if i in own]})
     with open(os.path.join(out_dir, 'lessons.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(lessons, f, ensure_ascii=False, separators=(',', ':'))
 

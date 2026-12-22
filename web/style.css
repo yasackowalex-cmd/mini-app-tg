@@ -671,3 +671,54 @@ html[data-bg="custom"] .top { background: rgba(5, 6, 14, .55); }
 .ex-hist li { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 5px 0; border-top: 1px solid var(--line); }
 .ex-more summary { font: inherit; font-size: 14px; color: var(--blue); margin-top: 4px; }
 .hello.login-fail .btn { display: block; margin-top: 6px; }
+
+/* ---- режим занятия (web/class.js): лист задачи на весь экран и доска поверх; цвета свои, светлые при любой теме ---- */
+html.cm-open, html.cm-open body { overflow: hidden; }
+.cm { position: fixed; inset: 0; z-index: 1000; background: #E9ECF2; color: #1B1F3B; display: flex; flex-direction: column; }
+.cm[hidden] { display: none; }
+.cm-bar { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; padding: 6px 10px; background: #1B1F3B; color: #fff; font-size: 15px; }
+.cm-grp { display: inline-flex; align-items: center; gap: 4px; }
+.cm-cnt { min-width: 5.5em; text-align: center; font-size: 14px; }
+.cm-b { font: 600 16px/1 "PT Sans", sans-serif; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid #3A4170; background: #262B52; color: #fff; cursor: pointer; }
+.cm-b:hover { background: #333A6B; }
+.cm-b:disabled { opacity: .35; cursor: default; }
+.cm-b[aria-pressed="true"] { background: #0066FF; border-color: #0066FF; }
+.cm-b.cm-t { font-size: 14px; }
+.cm-b.armed { background: #E53935; border-color: #E53935; }
+.cm-col { width: 30px; min-width: 30px; padding: 0; background: var(--c); border: 2px solid #fff3; }
+.cm-col[aria-pressed="true"] { background: var(--c); border-color: #fff; box-shadow: 0 0 0 2px #0066FF; }
+.cm-sz i { display: inline-block; border-radius: 50%; background: #fff; vertical-align: middle; }
+.cm-ans { position: absolute; top: 100%; left: 16px; margin-top: 8px; z-index: 2; box-shadow: 0 2px 8px #0003; background: #FFF3C4; color: #1B1F3B; border-radius: 8px; padding: 6px 12px; font-size: 17px; }
+.cm-body { flex: 1; min-height: 0; display: flex; }
+.cm-scroll { flex: 1; min-width: 0; overflow: auto; padding: 12px; }
+.cm-wrap { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 1px 6px #0002; border-radius: 4px; overflow: hidden; }
+.cm-stage { width: 1100px; transform-origin: 0 0; }
+.cm-page { padding: 28px 40px 0; font: 24px/1.5 "PT Sans", system-ui, sans-serif; color: #1B1F3B; }
+.cm-page .cm-meta { font: 600 20px/1.2 Oswald, sans-serif; color: #5A6180; margin-bottom: 10px; }
+.cm-page .cm-meta span { background: #1B1F3B; color: #fff; border-radius: 6px; padding: 2px 8px; font-size: 16px; margin-left: 6px; }
+.cm-page table { font-size: 22px; }
+.cm-page td, .cm-page th { border-color: #C9CEDB; }
+.cm-page .figs img { max-width: 100%; }
+.cm-cv, .cm-live { position: absolute; left: 0; top: 0; touch-action: none; cursor: crosshair; }
+.cm-live { pointer-events: none; }
+.cm-cv.erase { cursor: cell; }
+.cm-cv.hand { pointer-events: none; }
+.cm-sol { flex: 0 0 min(42vw, 720px); background: #fff; color: #1B1F3B; box-shadow: -4px 0 16px #0002;
+  display: flex; flex-direction: column; font-size: 20px; }
+.cm-sol[hidden] { display: none; }
+.cm-sol-h { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #1B1F3B; color: #fff; }
+.cm-sol-b { overflow: auto; padding: 14px 18px; }
+.cm-sol-a { margin-top: 12px; }
+.cm-flash { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #1B1F3B; color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 3; max-width: 90vw; }
+.cm-flash[hidden] { display: none; }
+#cm-print { display: none; }
+@media print {
+  html.cm-printing body > *:not(#cm-print) { display: none !important; }
+  html.cm-printing #cm-print { display: block; zoom: .94; }
+  html.cm-printing, html.cm-printing body { overflow: visible !important; background: #fff; }
+  .cm-pp { position: relative; width: 1100px; break-after: page; }
+  .cm-pp:last-child { break-after: auto; }
+  .cm-pink { position: absolute; left: 0; top: 0; width: 1100px; }
+}
+/* кнопка режима занятия в уроке */
+.lclass { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }

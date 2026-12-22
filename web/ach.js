@@ -201,8 +201,8 @@
     const solvedIds = Object.keys(p).filter(id => p[id].ok > 0);
     const h = history(log, rv);
     const hw3 = (x.lessons || []).filter(L => (L.hw || []).length && (() => {
-      const r = T.lessonHwResult(L.hw, log, rv);
-      return T.hwStars(L.hw.length, r.ok.length, r.help.length) === 3;
+      const ids = T.lessonHwIds(L, log, rv), r = T.lessonHwResult(ids, log, rv);
+      return T.hwStars(ids.length, r.ok.length, r.help.length) === 3;
     })()).length;
     // пробники: с сервера, иначе история в этом браузере (exam.js)
     let ex = window.tgExams;

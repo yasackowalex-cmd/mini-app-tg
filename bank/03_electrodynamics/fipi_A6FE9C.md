@@ -30,10 +30,7 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
   \draw[thick, fill=white] (-0.14,0.4) rectangle (0.14,1.2); \node[left] at (-0.14,0.8) {$R$};
   \draw[thick, fill=white] (0.7,1.46) rectangle (1.5,1.74); \node[above] at (1.1,1.74) {$R$};
   \draw[thick, fill=white] (0.7,-0.14) rectangle (1.5,0.14); \node[below] at (1.1,-0.14) {$R$};
-  \draw[thick] (0,1.6) -- (0.45,1.27);
-  \draw[thick] (0.45,1.27) -- (1.743,0.731); \fill (0.45,1.27) circle (1.5pt); \fill (1.75,0.33) circle (1.5pt); \node at (1.57,1.45) {};
-  \draw[thick] (1.75,0.33) -- (2.2,0);
-  \node at (1.45,1.05) {К};
+  \draw[thick] (0,1.6) -- (0.918,0.932); \draw[thick] (1.282,0.668) -- (2.2,0); \draw[thick] (0.918,0.932) -- (1.41,0.88); \fill (0.918,0.932) circle (1.5pt); \fill (1.282,0.668) circle (1.5pt); \node at (1.347,1.14) {К};
   \fill (0,1.6) circle (1.5pt); \fill (0,0) circle (1.5pt); \fill (2.2,0) circle (1.5pt);
   \draw[thick, fill=white] (-0.4,0) circle (0.07); \node[below] at (-0.4,0) {$A$};
   \draw[thick, fill=white] (2.6,0) circle (0.07); \node[below] at (2.6,0) {$B$};

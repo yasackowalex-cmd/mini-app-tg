@@ -20,7 +20,7 @@
   const pctOf = (a, b) => b ? Math.round(100 * a / b) : 0;
   const name = s => [s.last_name, s.first_name].filter(Boolean).join(' ') || 'Без имени';
   const tg = () => window.Telegram && window.Telegram.WebApp;
-  const { testScore, ogeMark, KIM_POINTS, hwStars, starsText, lessonHwResult, cleanSolved, hwExam, examBadge, gradeExam, OGE_POINTS, examTrend } = window.taskRender;
+  const { testScore, ogeMark, KIM_POINTS, hwStars, starsText, lessonHwResult, lessonHwIds, cleanSolved, hwExam, examBadge, gradeExam, OGE_POINTS, examTrend } = window.taskRender;
   // фильтр «ЕГЭ и ОГЭ / Только ЕГЭ / Только ОГЭ» (запоминается): ученики по классу (9 — ОГЭ), ДЗ по задачам или уроку
   const exSel = () => $('t-exam').value;
   const lessonExam = L => L.exam || 'ЕГЭ';
@@ -28,7 +28,11 @@
   const exOk = ex => !exSel() || !ex || ex === exSel();
   const exCls = ex => ex === 'ОГЭ' ? 'ex-o' : 'ex-e';
   // звёзды ученика за ДЗ (help есть у результатов, только когда функция уже обновлена)
-  const starsOf = (r, n) => hwStars(n, r.ok.length, (r.help || []).length);
+  // ДЗ урока дополнили, а ученик сделал его раньше: отметки по всем задачам, а счёт по старому составу —
+  // r.n задач, из них решено r.k, звёзды r.st (lessonResult)
+  const starsOf = (r, n) => r.st ?? hwStars(n, r.ok.length, (r.help || []).length);
+  const okOf = r => r.k ?? r.ok.length;
+  const allDone = (r, n) => okOf(r) >= (r.n || n);
   // номера КИМ и максимум первичного балла по экзамену ученика: ЕГЭ — 26 заданий (45 б.), ОГЭ — 22 (39 б.)
   const KP = ex => ex === 'ОГЭ' ? OGE_POINTS : KIM_POINTS;
   const KIMS_OF = ex => Object.keys(KP(ex));
@@ -219,7 +223,7 @@
   }
 
   // ученики ДЗ (с учётом фильтра класса) и их результат
-  const lessonOfHw = hw => (window.lessonByHw ? window.lessonByHw(hw.task_ids) : null);
+  const lessonOfHw = hw => (window.lessonByHw ? window.lessonByHw(hw.task_ids, hw.title) : null);
   function hwRows(hw) {
     const res = data.results[hw.id] || {}, g = $('t-grade').value;
     // ДЗ, заданное из урока, считаем как ДЗ урока: по всем ответам, прогресс общий с уроком
@@ -338,14 +342,14 @@
         : r.bad.includes(t) ? ['bad', 'только неверные ответы', ' ✗'] : ['', 'не решал', ''];
     };
     return `<div class="hwr-list">${rows.map(({ s, r }) => { const st = starsOf(r, n); return `<div class="hwr-st">
-        <p class="hwr-name"><b>${esc(name(s))}${s.grade ? `, ${esc(s.grade)}` : ''}</b> <span class="cnt wrap">${r.ok.length}/${n}${st ? ` <span class="stars">${starsText(st)}</span>` : ''}</span></p>
+        <p class="hwr-name"><b>${esc(name(s))}${s.grade ? `, ${esc(s.grade)}` : ''}</b> <span class="cnt wrap">${okOf(r)}/${r.n || n}${st ? ` <span class="stars">${starsText(st)}</span>` : ''}</span></p>
         <span class="mks">${ids.map((t, i) => { const [c, tt, x] = cell(s.tg_id, r, t);
           return `<span class="${c}" title="№ ${i + 1}: ${tt}">${i + 1}${x}</span>`; }).join('')}</span></div>`; }).join('')}</div>
       <p class="muted small"><b class="okc">✓</b> сам с первой попытки, <b class="retryc">✓</b> после ошибки, 💡 после подсказки или показанного ответа, ✗ только неверные ответы, оранжевый — решена частично (балл меньше полного), серый номер — не решал. У задач 2 части — балл учителя, а до проверки самооценка ученика со знаком «?». Звёзды по доле решённого: 3 от 90%, 2 от 60%, 1 от 30%; задача после подсказки или ответа считается за половину.</p>`;
   }
 
   // порядок ДЗ: сначала обычные ДЗ (новые первыми), потом ДЗ уроков (и заданные из урока) в порядке курса
-  const lessonIdx = x => { const L = x.L || (x.hw && window.lessonByHw ? window.lessonByHw(x.hw.task_ids) : null);
+  const lessonIdx = x => { const L = x.L || (x.hw && window.lessonByHw ? window.lessonByHw(x.hw.task_ids, x.hw.title) : null);
     return L ? (lessons || []).findIndex(y => y.topic === L.topic) : -1; };
   const byLessonOrder = (a, b) => { const i = lessonIdx(a), j = lessonIdx(b);
     return (i >= 0) - (j >= 0) || (i >= 0 ? i - j : b.key - a.key); };
@@ -372,8 +376,8 @@
       ? '<p class="status">Ничего не нашлось. Свои ДЗ задаются из подборки в банке кнопкой «Задать как ДЗ».</p>'
       : '<p class="status">Заданий пока нет. Соберите подборку в банке и нажмите «Задать как ДЗ».</p>';
     return `<ul class="t-list">${list.map(x => {
-      const n = x.ids.length, full = x.rows.filter(y => y.r.ok.length === n).length;
-      const avg = x.rows.length ? Math.round(x.rows.reduce((a, y) => a + pctOf(y.r.ok.length, n), 0) / x.rows.length) : 0;
+      const n = x.ids.length, full = x.rows.filter(y => allDone(y.r, n)).length;
+      const avg = x.rows.length ? Math.round(x.rows.reduce((a, y) => a + pctOf(okOf(y.r), y.r.n || n), 0) / x.rows.length) : 0;
       const open = openId === x.id;
       return `<li class="t-item ${exCls(x.ex)}${open ? ' open' : ''}" data-id="${esc(x.id)}">
         <button class="t-head" type="button" data-act="toggle" aria-expanded="${open}">
@@ -517,7 +521,13 @@
 
   // ---- ДЗ уроков: считаем по журналу ответов и открытым подсказкам (все, без даты выдачи) ----
   // r: ok — решённые, из них help — после подсказки или ответа, retry — после неверного ответа; bad — только неверные
-  const lessonResult = (id, L) => fixR(id, L.hw, lessonHwResult(L.hw, data.logs[id] || [], data.rlogs[id] || []));
+  const lessonResult = (id, L) => {
+    const log = data.logs[id] || [], rv = data.rlogs[id] || [], ids = lessonHwIds(L, log, rv);
+    const full = fixR(id, L.hw, lessonHwResult(L.hw, log, rv));
+    if (ids === L.hw) return full;
+    const old = fixR(id, ids, lessonHwResult(ids, log, rv));
+    return { ...full, n: ids.length, k: old.ok.length, st: starsOf(old, ids.length) };
+  };
   const touched = r => r.ok.length + r.bad.length > 0;
   const lessonName = L => window.lessonName ? window.lessonName(L) : `Урок ${L.topic}. ${L.title}`;
   // отметки по задачам ДЗ одной строкой: номер задачи на цветном фоне, как в таблице ДЗ
@@ -554,7 +564,7 @@
     return `<ul class="t-sub t-work">${items.map(({ L, title, sub, ids, r, last, ex }, k) => {
       const n = ids.length, st = starsOf(r, n), errs = errIds(ids, r).filter(inBank);
       return `<li class="${exCls(ex)}"><span>${examBadge(ex)} <b>${esc(title)}</b> <span class="cnt">${sub}${last ? ` · решал ${ago(last)}` : ''}</span></span>
-        <span class="cnt wrap ${r.ok.length === n ? 'okc' : ''}">${st ? `<span class="stars">${starsText(st)}</span> ` : ''}решено ${r.ok.length} из ${n}${r.bad.length - (r.part || []).length ? `, не решено ${r.bad.length - (r.part || []).length}` : ''}${(r.part || []).length ? `, частично ${r.part.length}` : ''}${(r.help || []).length ? `, с подсказкой ${r.help.length}` : ''}</span>
+        <span class="cnt wrap ${allDone(r, n) ? 'okc' : ''}">${st ? `<span class="stars">${starsText(st)}</span> ` : ''}решено ${okOf(r)} из ${r.n || n}${r.bad.length - (r.part || []).length ? `, не решено ${r.bad.length - (r.part || []).length}` : ''}${(r.part || []).length ? `, частично ${r.part.length}` : ''}${(r.help || []).length ? `, с подсказкой ${r.help.length}` : ''}</span>
         ${marks(ids, r)}
         <span class="hwa"><button class="btn" type="button" data-act="w-open" data-k="${k}">${L ? 'Открыть урок' : 'Открыть ДЗ'}</button>${errs.length ? `<button class="btn" type="button" data-act="w-err" data-k="${k}">Задачи с ошибками (${errs.length})</button>` : ''}</span></li>`;
     }).join('')}</ul>

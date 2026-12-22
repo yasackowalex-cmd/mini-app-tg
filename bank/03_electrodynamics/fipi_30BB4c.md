@@ -25,8 +25,8 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
 
 ```latex
 \begin{tikzpicture}[x=0.8cm, y=3.5cm, every node/.style={font=\footnotesize}]
-    \draw[xstep=1, ystep=0.2, gray!30, thin] (0,0) grid (3,0.8);
-    \draw[-{Stealth[scale=0.8]}, black, thick] (0,0) -- (4.2,0) node[right] {$t, \text{ с}$};
+    \draw[xstep=1, ystep=0.2, gray!30, thin] (0,0) grid (4,0.8);
+    \draw[-{Stealth[scale=0.8]}, black, thick] (0,0) -- (5.2,0) node[right] {$t, \text{ с}$};
     \draw[-{Stealth[scale=0.8]}, black, thick] (0,0) -- (0,1.04) node[above] {$q, \text{ Кл}$};
     \node[left] at (0,0.2) {$0{,}2$};
     \node[left] at (0,0.4) {$0{,}4$};

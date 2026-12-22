@@ -78,7 +78,7 @@
 
   function writeHash(st) {
     // адрес вкладки «Уроки» (#lessons, #lesson=<тема>) ведёт lesson.js
-    if (tab !== 'bank') return;
+    if (tab !== 'bank' || (view && view.link)) return;   // #id=… не перетираем
     const p = new URLSearchParams();
     Object.entries(st).forEach(([k, v]) => { if (v) p.set(k, v); });
     const h = p.toString();
@@ -324,7 +324,7 @@
   }
 
   // ---- Подборка: задачи для печати в PDF и для ДЗ ----
-  const PICK_ALL_MAX = 100;
+  const PICK_ALL_MAX = 200;
 
   function markPick(el, t) {
     const on = pick.get().includes(t.id), b = el.querySelector('[data-pick]');
@@ -638,7 +638,7 @@
       // в плане только ДЗ выбранного экзамена
       const ex = window.taskRender.hwExam(hw.task_ids);
       if (ex && ex !== EXAM) return;
-      const L = window.lessonByHw ? window.lessonByHw(hw.task_ids) : null;
+      const L = window.lessonByHw ? window.lessonByHw(hw.task_ids, hw.title) : null;
       const ids = L ? hw.task_ids : hw.task_ids.filter(id => byId[id]);
       // ДЗ из урока — общий прогресс с уроком: считаются все верные ответы, и до выдачи
       const left = ids.filter(id => !okSince(id, L ? 0 : since));
@@ -647,8 +647,10 @@
     (lessonsList || []).forEach(L => {
       const e = (L.hw || []).length && log.find(e => L.hw.includes(e[0]));
       if (!e || now - e[2] > HW_FRESH_DAYS * 86400 || list.some(x => x.L === L)) return;
-      const left = L.hw.filter(id => !log.some(x => x[0] === id && x[1]));
-      if (left.length) list.push({ ts: e[2], title: window.lessonName ? window.lessonName(L) : `Урок ${L.topic}. ${L.title}`, ids: L.hw, left, total: L.hw.length, L });
+      // ДЗ дополнили после того, как ученик его сделал, — новые задачи не возвращают урок в план
+      const ids = window.taskRender.lessonHwIds(L, log, window.tgReveals || []);
+      const left = ids.filter(id => !log.some(x => x[0] === id && x[1]));
+      if (left.length) list.push({ ts: e[2], title: window.lessonName ? window.lessonName(L) : `Урок ${L.topic}. ${L.title}`, ids, left, total: ids.length, L });
     });
     const ord = L => (lessonsList || []).indexOf(L);
     return list.sort((a, b) => (!!a.L - !!b.L) || (a.L ? ord(a.L) - ord(b.L) : b.ts - a.ts));
@@ -792,6 +794,11 @@
     $('q').value = st.q;
     fillSelects(st);
     const applyAll = () => { view = null; apply(); };
+    // #id=<id> — ссылка на одну задачу (посты в Telegram-канале): показываем только её
+    const linkView = () => {
+      const id = new URLSearchParams(location.hash.slice(1)).get('id');
+      return id && byId[id] ? { plain: true, link: true, title: 'Задача по ссылке', ids: [id] } : null;
+    };
     FILTERS.forEach(f => $(f.el).addEventListener('change', applyAll));
     let timer;
     $('q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(applyAll, 250); });
@@ -823,9 +830,11 @@
       const h = readHash();
       $('q').value = h.q;
       fillSelects(h);
-      applyAll();
+      view = linkView();
+      apply();
     });
     if (window.lessonView) window.lessonView.route();   // #lesson=… сразу открывает вкладку «Уроки»
+    view = linkView();
     apply();
     document.addEventListener('tg-progress', onProgress);
     if (prog()) onProgress();

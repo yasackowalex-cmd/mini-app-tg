@@ -1,0 +1,43 @@
+{
+ "test": {
+  "published": [],
+  "skipped": {},
+  "last_section": "",
+  "last_slot": ""
+ },
+ "prod": {
+  "published": [
+   {
+    "id": "fipi_523C36",
+    "section": "Механика",
+    "kim": 4,
+    "date": "2026-12-16 18:06",
+    "tg_message_id": 683
+   },
+   {
+    "id": "dem26_v12_n8",
+    "section": "МКТ и термодинамика",
+    "kim": 8,
+    "date": "2026-12-17 15:15",
+    "tg_message_id": 685
+   },
+   {
+    "id": "fipi_27c6c4",
+    "section": "Электродинамика",
+    "kim": 20,
+    "date": "2026-12-19 18:52",
+    "tg_message_id": 687
+   },
+   {
+    "id": "fipi_2F5680",
+    "section": "Оптика",
+    "kim": 13,
+    "date": "2026-12-22 15:15",
+    "tg_message_id": 689
+   }
+  ],
+  "skipped": {},
+  "last_section": "Оптика",
+  "last_slot": "2026-12-22"
+ }
+}
