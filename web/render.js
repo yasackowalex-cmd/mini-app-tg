@@ -194,13 +194,17 @@
     const lines = (oge ? [[10, '«3»'], [20, '«4»'], [30, '«5»']] : [[40, '40'], [60, '60'], [80, '80']])
       .map(([v, t]) => `<line x1="${L}" x2="${W - R + 4}" y1="${y(v)}" y2="${y(v)}" class="g"/><text x="${W}" y="${y(v) + 4}" text-anchor="end" class="gl">${t}</text>`).join('');
     const path = pts.map((e, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(examVal(e, oge)).toFixed(1)}`).join(' ');
-    const dots = pts.map((e, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(examVal(e, oge)).toFixed(1)}" r="3.5"/>` +
+    // пробник не в приложении (внесён учителем) — полый кружок
+    const dots = pts.map((e, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(examVal(e, oge)).toFixed(1)}" r="3.5"${e.ext ? ' class="ext"' : ''}/>` +
       `<text x="${x(i).toFixed(1)}" y="${(y(examVal(e, oge)) - 7).toFixed(1)}" text-anchor="middle" class="v">${examVal(e, oge)}</text>` +
       `<text x="${x(i).toFixed(1)}" y="${H - 3}" text-anchor="middle" class="dt">${ddmm(e.ts)}</text>`).join('');
-    return head + `<svg class="ex-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Баллы за пробники">${lines}<path d="${path}"/>${dots}</svg>`;
+    return head + `<svg class="ex-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Баллы за пробники">${lines}<path d="${path}"/>${dots}</svg>` +
+      (pts.some(e => e.ext) ? '<p class="legend ex-leg"><span class="dot"></span> в приложении <span class="dot ext"></span> не в приложении</p>' : '');
   }
   // строки истории пробников: дата, вариант, итог, части
-  const examRows = (list, oge) => `<ul class="ex-hist">${list.map(e => `<li><span>${ddmm(e.ts)}${e.v ? `, вариант ${e.v}` : ', случайный'}${e.graded === false ? ' <span class="cnt">2 часть не оценена</span>' : ''}</span>
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const exPlace = e => e.ext ? `, ${esc(e.title || 'не в приложении')}` : e.v ? `, вариант ${e.v}` : ', случайный';
+  const examRows = (list, oge) => `<ul class="ex-hist">${list.map(e => `<li><span>${ddmm(e.ts)}${exPlace(e)}${e.graded === false ? ' <span class="cnt">2 часть не оценена</span>' : ''}</span>
     <span class="cnt"><b>${examRes(e, oge)}</b>${Number.isInteger(e.p1) && Number.isInteger(e.p2) ? ` (${e.p1} + ${e.p2})` : ''}</span></li>`).join('')}</ul>`;
 
   // номер постоянного варианта по составу задач (exams/variants*.json грузятся один раз, по требованию)
@@ -244,5 +248,5 @@
   const gradeExam = g => /^\s*9(?!\d)/.test(g || '') ? 'ОГЭ' : 'ЕГЭ';
 
   window.taskRender = { hwExam, examCounts, examBadge, gradeExam, loadSol, hasHint, hasSol, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2, hwStars, starsText, STARS_RULE, lessonHwResult, cleanSolved, retryAt, retryNote, RETRY_DAYS, isPartial,
-    examTrend, examRows, loadVariants, variantNo };
+    examTrend, examRows, loadVariants, variantNo, TEST_SCALE };
 })();

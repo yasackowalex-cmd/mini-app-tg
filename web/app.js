@@ -544,7 +544,9 @@
       known.set(ts, x);
       if (ex === EXAM) out.set(ts, x);
     }));
-    (window.tgExams || []).forEach(([ts, score, graded, p1, p2, ids]) => {
+    // седьмой и восьмой элементы есть у пробников, внесённых учителем: где писали и экзамен
+    (window.tgExams || []).forEach(([ts, score, graded, p1, p2, ids, title, kind]) => {
+      if (kind) { if (kind === EXAM) out.set(ts, { ts, score, graded, p1, p2, v: 0, ext: true, title }); return; }
       const k = known.get(ts), ex = ids && ids.length ? (ids.length === 22 ? 'ОГЭ' : 'ЕГЭ') : k ? k.ex : 'ЕГЭ';
       if (ex !== EXAM) return;
       out.set(ts, { ts, score, graded, p1: p1 ?? (k && k.p1), p2: p2 ?? (k && k.p2), v: (ids && ids.length ? variantNo(ids) : 0) || (k && k.v) || 0 });

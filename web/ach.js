@@ -205,7 +205,8 @@
       return T.hwStars(L.hw.length, r.ok.length, r.help.length) === 3;
     })()).length;
     // пробники: с сервера, иначе история в этом браузере (exam.js)
-    let ex = window.tgExams;
+    // пробники, внесённые учителем (с экзаменом восьмым элементом), достижений не дают
+    let ex = window.tgExams && window.tgExams.filter(e => !e[7]);
     if (!ex) { try { ex = (JSON.parse(localStorage.getItem('exams')) || []).map(e => [e.date / 1000, e.score, e.graded]); } catch (e) { ex = []; } }
     const c = {
       exam: x.exam, streak: streaks(log), solved: solvedIds.length, kimDone: x.kimDone, groups: x.groups,
