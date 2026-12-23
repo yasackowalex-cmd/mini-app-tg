@@ -148,14 +148,16 @@
   // Это не защита: задачи занятия — задачи открытого банка, адрес #class=<урок> откроется у любого.
   const SITE = 'https://yasackowalex-cmd.github.io/mini-app-tg/';
   const classTeacher = () => { try { return !!window.tgTeacher || localStorage.getItem('cmTeacher') === '1'; } catch (e) { return !!window.tgTeacher; } };
+  // свободных задач в банке может не быть (векторы, волновая оптика) — тогда занятие ведётся по листам теории
+  const hasClass = L => !!((L.class || []).length || L.conspect || L.conspect_url);
   function renderClass() {
     const box = $('lesson'), el = box.querySelector('.lclass'), L = list.find(x => x.id === box.dataset.topic);
-    if (!el || !L || !(L.class || []).length || !classTeacher()) return;
+    if (!el || !L || !hasClass(L) || !classTeacher()) return;
     const inTg = !!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData);
     el.hidden = false;
     el.innerHTML = `<a class="btn solid orange" href="#class=${esc(L.id)}">Режим занятия</a>
       ${inTg ? '<button class="btn" type="button" data-cl="copy">Ссылка для компьютера</button>' : ''}
-      <span class="small">задач: ${L.class.length}</span>`;
+      <span class="small">${(L.class || []).length ? 'задач: ' + L.class.length : 'только теория'}</span>`;
   }
   document.addEventListener('tg-progress', renderClass);
   $('lesson').addEventListener('click', e => {
@@ -338,7 +340,7 @@
       show(topic);
       renderClass();
       const L = cls && list.find(x => x.id === cls);
-      if (L && (L.class || []).length) openClass(L); else window.scrollTo(0, 0);
+      if (L && hasClass(L)) openClass(L); else window.scrollTo(0, 0);
     });
     return true;
   }
