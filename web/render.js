@@ -182,6 +182,19 @@
     return before.length && score(L.hw_old, before) > score(L.hw, log || []) ? L.hw_old : L.hw;
   }
 
+  // Вклад ответа из журнала [id, 1|0, время, ответ] в долю верных: верный — 1, частично верный — ½, иначе 0.
+  // Частично верный: в 1 части на 2 балла — одна ошибка (isPartial), во 2 части — неполный балл учителя
+  // (сервер пишет его попыткой с ответом «учитель: балл S из M»). Освоение номера и звёзды считают только верные.
+  function credit(e, t) {
+    if (e[1]) return 1;
+    const a = e[3];
+    if (!a) return 0;
+    const m = /^учитель: балл (\d+) из (\d+)/.exec(a);
+    if (m) return +m[1] > 0 && +m[1] < +m[2] ? 0.5 : 0;
+    return t && isPartial(t, a) ? 0.5 : 0;
+  }
+  const isHalf = (e, t) => credit(e, t) === 0.5;
+
   const answerHtml = t => t.answer ? texToHtml(t.answer).replace(/^<p>|<\/p>$/g, '') + (t.unit ? ' ' + t.unit : '') : 'нет в банке';
 
   // ---- Пробники: динамика баллов (ученик в «Прогрессе» и учитель в кабинете) ----
@@ -259,6 +272,6 @@
   // экзамен ученика по классу из анкеты: 9 класс — ОГЭ, остальные — ЕГЭ
   const gradeExam = g => /^\s*9(?!\d)/.test(g || '') ? 'ОГЭ' : 'ЕГЭ';
 
-  window.taskRender = { hwExam, examCounts, examBadge, gradeExam, loadSol, hasHint, hasSol, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2, hwStars, starsText, STARS_RULE, lessonHwResult, lessonHwIds, cleanSolved, retryAt, retryNote, RETRY_DAYS, isPartial,
+  window.taskRender = { hwExam, examCounts, examBadge, gradeExam, loadSol, hasHint, hasSol, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2, hwStars, starsText, STARS_RULE, lessonHwResult, lessonHwIds, cleanSolved, retryAt, retryNote, RETRY_DAYS, isPartial, credit, isHalf,
     examTrend, examRows, loadVariants, variantNo, TEST_SCALE };
 })();

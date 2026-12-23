@@ -20,7 +20,7 @@
   const pctOf = (a, b) => b ? Math.round(100 * a / b) : 0;
   const name = s => [s.last_name, s.first_name].filter(Boolean).join(' ') || 'Без имени';
   const tg = () => window.Telegram && window.Telegram.WebApp;
-  const { testScore, ogeMark, KIM_POINTS, hwStars, starsText, lessonHwResult, lessonHwIds, cleanSolved, hwExam, examBadge, gradeExam, OGE_POINTS, examTrend } = window.taskRender;
+  const { credit, testScore, ogeMark, KIM_POINTS, hwStars, starsText, lessonHwResult, lessonHwIds, cleanSolved, hwExam, examBadge, gradeExam, OGE_POINTS, examTrend } = window.taskRender;
   // фильтр «ЕГЭ и ОГЭ / Только ЕГЭ / Только ОГЭ» (запоминается): ученики по классу (9 — ОГЭ), ДЗ по задачам или уроку
   const exSel = () => $('t-exam').value;
   const lessonExam = L => L.exam || 'ЕГЭ';
@@ -478,13 +478,15 @@
   function studentStats(s) {
     const B = window.bankStats, log = data.logs[s.tg_id] || [], ex = examOf(s, log);
     const p = {}, tp = {};
-    log.forEach(([t, ok]) => {
+    log.forEach(e => {
+      const [t, ok] = e;
       const r = p[t] || (p[t] = { n: 0, ok: 0 });
       r.n++; if (ok) r.ok++;
       const task = B.byId[t];
       if (!task) return;
+      // доля верных по теме: частично верный ответ — половина
       const x = tp[task.topic] || (tp[task.topic] = { n: 0, ok: 0 });
-      x.n++; if (ok) x.ok++;
+      x.n++; x.ok += credit(e, task);
     });
     const ks = B.kimStats(p, log, ex);
     const done = KIMS_OF(ex).filter(k => ks[k].state === 'done');
@@ -637,23 +639,24 @@
   function reportData(s) {
     const st = studentStats(s), B = window.bankStats, ex = st.ex, now = Date.now() / 1000;
     const tnames = (B.topicsBy && B.topicsBy[ex]) || B.topics || {};
-    // по дням (номер дня от 1970 по местному времени): ответов и верных
+    // по дням (номер дня от 1970 по местному времени): ответов, верных и частично верных
     const off = new Date().getTimezoneOffset() * 60, dayOf = ts => Math.floor((ts - off) / 86400);
     const days = {}, secs = {};
-    st.log.forEach(([t, ok, ts]) => {
-      const d = days[dayOf(ts)] || (days[dayOf(ts)] = [dayOf(ts), 0, 0]);
-      d[1]++; if (ok) d[2]++;
-      const task = B.byId[t];
+    let ok = 0;
+    st.log.forEach(e => {
+      const [t, , ts] = e, task = B.byId[t], c = credit(e, task);
+      ok += c;
+      const d = days[dayOf(ts)] || (days[dayOf(ts)] = [dayOf(ts), 0, 0, 0]);
+      d[1]++; if (c === 1) d[2]++; else if (c) d[3]++;
       if (!task || !task.section) return;
       const x = secs[task.section] || (secs[task.section] = { n: 0, ok: 0, solved: new Set() });
-      x.n++; if (ok) { x.ok++; x.solved.add(t); }
+      x.n++; x.ok += c; if (c === 1) x.solved.add(t);
     });
     const topics = Object.entries(st.tp).filter(([, x]) => x.n >= WEAK_MIN)
       .map(([c, x]) => [`${c} ${tnames[c] || ''}`.trim(), x.n, x.ok]);
     const acc = x => x[2] / x[1];
     const strong = topics.filter(x => acc(x) >= 0.8).sort((a, b) => acc(b) - acc(a) || b[1] - a[1]).slice(0, 4);
     const weak = topics.filter(x => acc(x) < WEAK_ACC).sort((a, b) => acc(a) - acc(b) || b[1] - a[1]).slice(0, 4);
-    const ok = st.log.filter(e => e[1]).length;
     studentWork(s);
     const work = (workOf[s.tg_id] || []).filter(x => x.ex === ex || !x.ex);
     return {
@@ -666,7 +669,8 @@
       strong, weak,
       exams: examsOf(s, ex).slice(0, 24).map(e => [Math.floor(Date.parse(e.finished_at) / 1000), e.score, has2(e) ? e.p1 : null, has2(e) ? e.p2 : null,
         isExt(e) ? 1 : 0, isExt(e) ? (e.title || '') : variantOf[(e.task_ids || []).join()] ? `вариант ${variantOf[(e.task_ids || []).join()]}` : '']),
-      hw: work.slice(0, 40).map(x => [x.title, x.r.ok.length, x.ids.length, starsOf(x.r, x.ids.length)]),
+      // ДЗ: решено, всего, звёзды, частично
+      hw: work.slice(0, 40).map(x => [x.title, okOf(x.r), x.r.n || x.ids.length, starsOf(x.r, x.ids.length), (x.r.part || []).length]),
     };
   }
   const b64u = str => { const b = new TextEncoder().encode(str); let bin = ''; b.forEach(c => { bin += String.fromCharCode(c); });

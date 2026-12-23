@@ -516,16 +516,17 @@
       if (r.ok > 0) s.solved++;
     });
     // Журнал ответов (новые первыми). Без него (старая версия функции) — доля верных за всё время.
-    if (log) log.forEach(([id, ok, ts]) => {
-      const s = st[kimOf[id]];
+    // частично верный ответ (одна ошибка в задаче на 2 балла, неполный балл учителя) — половина верного
+    if (log) log.forEach(e => {
+      const [id, , ts] = e, s = st[kimOf[id]];
       if (!s) return;
-      if (s.recent.length < KIM_WINDOW) s.recent.push(ok);
+      if (s.recent.length < KIM_WINDOW) s.recent.push(window.taskRender.credit(e, byId[id]));
       if (ts > s.last) s.last = ts;
     });
     const now = Date.now() / 1000;
     Object.entries(st).forEach(([k, s]) => {
       const need = KIM_NEED(k, ex);
-      const acc = log ? s.recent.filter(Boolean).length / (s.recent.length || 1) : s.ok / (s.n || 1);
+      const acc = log ? s.recent.reduce((a, c) => a + c, 0) / (s.recent.length || 1) : s.ok / (s.n || 1);
       s.acc = acc;
       s.stars = s.solved >= 3 * need ? 2 : s.solved >= 2 * need ? 1 : 0;
       s.state = !s.n ? 'none'

@@ -85,11 +85,12 @@
       <tbody>${rows}</tbody></table></section>`;
   }
 
-  // ---- занятия по неделям: верные и неверные ответы стопкой, последние 12 недель ----
+  // ---- занятия по неделям: верные, частично верные и неверные ответы стопкой, последние 12 недель ----
   function activity() {
     const N = 12, w0 = weekOf(today);
-    const weeks = Array.from({ length: N }, (_, i) => ({ d: w0 - (N - 1 - i) * 7, n: 0, ok: 0 }));
-    D.days.forEach(([d, n, ok]) => { const i = N - 1 - (w0 - weekOf(d)) / 7; if (i >= 0 && i < N) { weeks[i].n += n; weeks[i].ok += ok; } });
+    const weeks = Array.from({ length: N }, (_, i) => ({ d: w0 - (N - 1 - i) * 7, n: 0, ok: 0, half: 0 }));
+    D.days.forEach(([d, n, ok, half]) => { const i = N - 1 - (w0 - weekOf(d)) / 7;
+      if (i >= 0 && i < N) { weeks[i].n += n; weeks[i].ok += ok; weeks[i].half += half || 0; } });
     const max = Math.max(10, ...weeks.map(w => w.n));
     const W = 680, H = 170, L = 30, R = 8, T = 14, B = 24, bw = (W - L - R) / N;
     const y = v => T + (H - T - B) * (1 - v / max);
@@ -97,21 +98,22 @@
     let grid = '';
     for (let v = step; v <= max; v += step) grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="g"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" class="ax">${v}</text>`;
     const bars = weeks.map((w, i) => {
-      const x0 = L + i * bw + bw * 0.18, wd = bw * 0.64, yb = y(0), yo = y(w.ok), yn = y(w.n);
+      const x0 = L + i * bw + bw * 0.18, wd = bw * 0.64;
       const lbl = `<text x="${(x0 + wd / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle" class="ax">${ddmm(dayTs(w.d))}</text>`;
       if (!w.n) return lbl;
-      // верные снизу (синие), неверные сверху (серые), между ними просвет 2px
-      const gap = w.ok && w.n > w.ok ? 1 : 0;
-      return `<g><title>Неделя с ${ddmm(dayTs(w.d))}: ответов ${w.n}, верных ${w.ok}</title>
-        ${w.ok ? `<rect x="${x0.toFixed(1)}" y="${(yo + gap).toFixed(1)}" width="${wd.toFixed(1)}" height="${Math.max(0, yb - yo - gap).toFixed(1)}" class="ok" rx="2"/>` : ''}
-        ${w.n > w.ok ? `<rect x="${x0.toFixed(1)}" y="${yn.toFixed(1)}" width="${wd.toFixed(1)}" height="${Math.max(0, yo - yn - gap).toFixed(1)}" class="bad" rx="2"/>` : ''}
-        <text x="${(x0 + wd / 2).toFixed(1)}" y="${(yn - 4).toFixed(1)}" text-anchor="middle" class="v">${w.n}</text></g>${lbl}`;
+      // снизу вверх: верные (синие), частично верные (оранжевые), неверные (серые); между частями просвет 2px
+      let top = 0;
+      const seg = (v, cls) => { if (!v) return ''; const y1 = y(top + v), y0 = y(top), gap = top ? 2 : 0; top += v;
+        return `<rect x="${x0.toFixed(1)}" y="${y1.toFixed(1)}" width="${wd.toFixed(1)}" height="${Math.max(0, y0 - y1 - gap).toFixed(1)}" class="${cls}" rx="2"/>`; };
+      const rects = seg(w.ok, 'ok') + seg(w.half, 'half') + seg(w.n - w.ok - w.half, 'bad');
+      return `<g><title>Неделя с ${ddmm(dayTs(w.d))}: ответов ${w.n}, верных ${w.ok}${w.half ? `, частично верных ${w.half}` : ''}</title>
+        ${rects}<text x="${(x0 + wd / 2).toFixed(1)}" y="${(y(w.n) - 4).toFixed(1)}" text-anchor="middle" class="v">${w.n}</text></g>${lbl}`;
     }).join('');
-    const n30 = sum(last30, 1), ok30 = sum(last30, 2);
+    const n30 = sum(last30, 1), ok30 = sum(last30, 2) + last30.reduce((a, x) => a + (x[3] || 0), 0) / 2;
     return `<section class="blk"><h2>Регулярность занятий</h2>
       <p class="sub">За 30 дней: занимался <b>${last30.length}</b> ${plural(last30.length, 'день', 'дня', 'дней')}, ответов <b>${n30}</b>${n30 ? `, верных <b>${pct(ok30, n30)}%</b>` : ''}</p>
       <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Ответы по неделям">${grid}<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" class="base"/>${bars}</svg>
-      <p class="legend"><span class="sq ok"></span> верные ответы <span class="sq bad"></span> неверные</p></section>`;
+      <p class="legend"><span class="sq ok"></span> верные ответы${weeks.some(w => w.half) ? ' <span class="sq half"></span> частично верные' : ''} <span class="sq bad"></span> неверные</p></section>`;
   }
 
   // ---- готовность по номерам экзамена ----
@@ -139,8 +141,8 @@
   function homework() {
     if (!D.hw.length) return '';
     const full = D.hw.filter(([, ok, n]) => ok === n).length;
-    const rows = D.hw.slice(0, 10).map(([t, ok, n, st]) => `<li><span class="nm">${esc(t)}</span><span class="hb"><span class="${ok === n ? 'good' : 'mid'}" style="width:${pct(ok, n)}%"></span></span>
-      <span class="pv"><b>${ok} из ${n}</b> ${st ? `<span class="stars">${starsText(st)}</span>` : ''}</span></li>`).join('');
+    const rows = D.hw.slice(0, 10).map(([t, ok, n, st, part]) => `<li><span class="nm">${esc(t)}</span><span class="hb"><span class="${ok === n ? 'good' : 'mid'}" style="width:${pct(ok, n)}%"></span></span>
+      <span class="pv"><b>${ok} из ${n}</b>${part ? ` <small>частично ${part}</small>` : ''} ${st ? `<span class="stars">${starsText(st)}</span>` : ''}</span></li>`).join('');
     return `<section class="blk"><h2>Домашние задания</h2>
       <p class="sub">Выполнено полностью: <b>${full} из ${D.hw.length}</b></p><ul class="hbars hw">${rows}</ul>
       ${D.hw.length > 10 ? `<p class="sub">и ещё ${D.hw.length - 10}</p>` : ''}</section>`;
