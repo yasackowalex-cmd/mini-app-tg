@@ -61,7 +61,7 @@
   // анимации (web/anim.js) грузим, только если в конспекте они есть; адрес с ?v=хеш — в <template id="anim-src"> index.html
   let animLoad = null;
   function mountAnims(root) {
-    if (!root.querySelector('.lanim')) return;
+    if (!root.querySelector('.lanim')) return null;
     if (!animLoad) animLoad = new Promise((ok, no) => {
       const tpl = document.getElementById('anim-src'), src = tpl && tpl.content.querySelector('script')?.getAttribute('src');
       const sc = document.createElement('script');
@@ -69,7 +69,7 @@
       sc.onload = ok; sc.onerror = () => { animLoad = null; no(); };
       document.head.appendChild(sc);
     });
-    animLoad.then(() => window.lessonAnims.mount(root)).catch(() => {});
+    return animLoad.then(() => window.lessonAnims.mount(root)).catch(() => {});
   }
 
   // ---- видео: YouTube и VK встраиваются плеером, остальное — ссылкой ----
@@ -166,6 +166,16 @@
     if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, () => prompt('Ссылка:', url));
     else prompt('Ссылка:', url);
   });
+  // теория для доски — разделы конспекта; разборы и вопросы для самопроверки не берём: на занятии вместо них задачи
+  function theoryOf(src) {
+    const level = /\\section\*?\{/.test(src) ? '\\section' : '\\subsection';
+    return src.split(new RegExp(`(?=\\${level}\\*?\\{)`)).filter(p => p.trim()).map((p, i) => {
+      const at = p.indexOf('{');
+      return { title: p.trim().startsWith(level) ? braced(p, at)[0].trim() : `Начало ${i + 1}`, html: conspectHtml(p) };
+    }).filter(s => !/^(Разбор|Проверь себя)/.test(s.title));
+  }
+  const conspectLoad = L => L.conspect != null || !L.conspect_url ? Promise.resolve(L.conspect || '')
+    : fetch(L.conspect_url).then(r => r.json()).then(c => (L.conspect = c.conspect || ''));
   let classLoad = null;
   function openClass(L) {
     if (!classLoad) classLoad = new Promise((ok, no) => {
@@ -175,10 +185,11 @@
       sc.onload = ok; sc.onerror = () => { classLoad = null; no(); };
       document.head.appendChild(sc);
     });
-    Promise.all([classLoad, bankReady]).then(() => {
+    // не загрузился конспект — занятие откроется с одними задачами
+    Promise.all([classLoad, conspectLoad(L).catch(() => ''), bankReady]).then(([, src]) => {
       if (new URLSearchParams(location.hash.slice(1)).get('class') !== L.id) return;
       const own = Object.fromEntries((L.tasks || []).map(t => [t.id, t]));
-      window.classMode.open(L, (L.class || []).map(id => own[id] || window.bankView.task(id)).filter(Boolean));
+      window.classMode.open(L, (L.class || []).map(id => own[id] || window.bankView.task(id)).filter(Boolean), theoryOf(src));
     }).catch(() => {});
   }
   $('lesson').addEventListener('click', e => {
@@ -344,5 +355,5 @@
     if (!/^#(lesson|class=)/.test(location.hash)) history.replaceState(null, '', t && !$('lesson').hidden ? '#lesson=' + t : '#lessons');
   });
 
-  window.lessonView = { route };
+  window.lessonView = { route, mountAnims };
 })();

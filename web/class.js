@@ -1,11 +1,12 @@
-// Режим занятия: учитель ведёт урок без презентации. Задачи занятия (поле class урока, задачи банка,
-// не из ДЗ) по одной, у каждой своя бесконечная доска; ответ и решение по кнопке.
+// Режим занятия: учитель ведёт урок без презентации. Сначала теория — разделы конспекта урока, потом задачи
+// занятия (поле class урока, задачи банка, не из ДЗ); у каждого раздела и задачи своя бесконечная доска,
+// ответ и решение задачи по кнопке.
 // Устройство доски — как в привычных онлайн-досках: инструменты слева, листы внизу, масштаб справа внизу;
 // колесо мыши — масштаб к курсору, правая кнопка / пробел / «Рука» — двигать доску.
 // Координаты записей — в системе доски (карточка задачи шириной W стоит в точке 0,0), экран — это окно
 // {x, y, z} на доску, поэтому записи не съезжают относительно текста ни при каком размере экрана.
 // Записи хранятся в этом браузере (localStorage, ключ cm:<урок>).
-// Открывается адресом #class=<урок> (lesson.js) — window.classMode.open(L, tasks).
+// Открывается адресом #class=<урок> (lesson.js) — window.classMode.open(L, tasks, theory).
 (function () {
   'use strict';
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39,7 +40,7 @@
     plus: '<path d="M6 12h12M12 6v12"/>',
   };
 
-  let L = null, tasks = [], slides = [], cur = 0, store = null;
+  let L = null, tasks = [], theory = [], lastIn = {}, slides = [], cur = 0, store = null;
   let tool = 'pen', shape = 'arrow', color = COLORS[0], size = 1;
   let root, board, card, cv, live, cursor, ctx, lctx, V = { x: 0, y: 0, z: 1 }, vw = 0, vh = 0;
   let views = {}, undo = {}, redo = {}, sel = new Set();
@@ -48,7 +49,7 @@
   const key = () => 'cm:' + L.id;
   function loadStore() {
     try { store = JSON.parse(localStorage.getItem(key())) || {}; } catch (e) { store = {}; }
-    store.blank = store.blank || {};     // id задачи → число чистых листов после неё
+    store.blank = store.blank || {};     // id задачи или раздела теории → число чистых листов после неё
     store.ink = store.ink || {};         // ключ листа → [штрих]
   }
   let saveTimer = 0;
@@ -64,10 +65,13 @@
 
   function buildSlides() {
     slides = [];
-    tasks.forEach(t => {
-      slides.push({ key: 't:' + t.id, t });
-      for (let i = 1; i <= (store.blank[t.id] || 0); i++) slides.push({ key: `b:${t.id}:${i}`, blank: true, after: t.id, i });
-    });
+    const add = (s, id, part) => {
+      slides.push({ ...s, id, part });
+      for (let i = 1; i <= (store.blank[id] || 0); i++) slides.push({ key: `b:${id}:${i}`, blank: true, after: id, i, part });
+    };
+    // раздел узнаём по названию: конспект могут дополнить, а записи должны остаться у своего раздела
+    theory.forEach(th => add({ key: 's:' + th.title, th }, 's:' + th.title, 'theory'));
+    tasks.forEach(t => add({ key: 't:' + t.id, t }, t.id, 'tasks'));
   }
   const S = () => slides[cur];
   const ink = () => store.ink[S().key] || [];
@@ -129,6 +133,7 @@
         <div class="cm-o-col">${COLORS.map((c, i) => `<button class="cm-b cm-col" type="button" data-color="${c}" title="Цвет (${i + 1})"><i style="background:${c}"></i></button>`).join('')}</div>
       </div>
       <div class="cm-p cm-pages">
+        <span class="cm-parts"><button class="cm-b cm-t" type="button" data-part="theory" title="Конспект урока">Теория</button><button class="cm-b cm-t" type="button" data-part="tasks" title="Задачи занятия">Задачи</button></span>
         ${btn('data-c="prev"', 'prev', 'Предыдущий лист (←)')}<span class="cm-cnt"></span>${btn('data-c="next"', 'next', 'Следующий лист (→)')}
         <button class="cm-b cm-t" type="button" data-c="blank" title="Чистый лист после этого (N)">+ Лист</button>
         <button class="cm-b cm-t" type="button" data-c="unblank" title="Удалить этот чистый лист" hidden>Удалить лист</button>
@@ -147,7 +152,8 @@
     live.addEventListener('pointermove', move);
     live.addEventListener('pointerup', up);
     live.addEventListener('pointercancel', up);
-    live.addEventListener('wheel', wheel, { passive: false });
+    board.addEventListener('wheel', wheel, { passive: false });
+    root.addEventListener('pointermove', passThrough, true);
     root.addEventListener('pointermove', moveCursor);
     root.addEventListener('pointerdown', moveCursor);
     document.documentElement.addEventListener('pointerleave', () => { cursor.hidden = true; });
@@ -188,9 +194,19 @@
     cursor.hidden = false;
   }
 
-  // ---- карточка задачи ----
+  // анимации конспекта лежат под холстом: над их ползунками и кнопками холст пропускает нажатия, а с «Выделить» —
+  // над всей анимацией (там бывают точки, которые тянут)
+  function passThrough(e) {
+    if (drag || e.buttons || !S().th) return;
+    const over = el => { const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
+    const inBoard = e.target === live || card.contains(e.target);
+    live.classList.toggle('pass', inBoard && [...card.querySelectorAll(tool === 'sel' ? '.lanim' : '.lanim input, .lanim button')].some(over));
+  }
+
+  // ---- карточка задачи или раздела теории ----
   function pageHtml(s) {
     if (s.blank) return '';
+    if (s.th) return s.th.html.replace(/ loading="lazy"/g, '');
     const t = s.t, c = window.taskRender.conditionHtml(t);
     return (`<span class="cm-num">${tasks.indexOf(t) + 1}</span>${c.html}` +
       (c.rest.length ? `<div class="figs">${c.rest.map(src => `<img src="${src}" alt="Рисунок к задаче">`).join('')}</div>` : '') +
@@ -201,15 +217,19 @@
   const fitImg = img => { if (img.naturalWidth) img.style.width = Math.min(img.naturalWidth * 1.35, W - 140) + 'px'; };
   function fillCard(el, s) {
     el.innerHTML = pageHtml(s);
-    return Promise.all([...el.querySelectorAll('img')].map(img => img.complete ? fitImg(img)
-      : new Promise(ok => { img.onload = () => { fitImg(img); ok(); }; img.onerror = ok; })));
+    el.classList.toggle('cm-theory', !!s.th);
+    return Promise.all([s.th ? window.lessonView.mountAnims(el) : null, ...[...el.querySelectorAll('img')].map(img => img.complete ? fitImg(img)
+      : new Promise(ok => { img.onload = () => { fitImg(img); ok(); }; img.onerror = ok; }))]);
   }
 
+  const partCount = s => { const list = slides.filter(x => x.part === s.part); return `${list.indexOf(s) + 1} / ${list.length}`; };
   function render() {
     const s = S();
     drag = null; sel.clear();
     root.querySelector('.cm-ttl').textContent = `${L.topic}. ${L.title}`;
-    root.querySelector('.cm-cnt').textContent = `${cur + 1} / ${slides.length}`;
+    root.querySelector('.cm-cnt').textContent = partCount(s);
+    lastIn[s.part] = s.key;
+    live.classList.remove('pass');
     root.querySelector('.cm-ans').hidden = true;
     root.querySelector('.cm-sol').hidden = true;
     card.hidden = !!s.blank;
@@ -229,7 +249,8 @@
   // задача целиком: между панелью слева и правым краем, под верхней и над нижней панелями
   function fit() {
     const h = S().blank ? 600 : Math.max(card.offsetHeight, 200), left = 132, top = 72;   // 132 — инструменты и их цвета
-    const z = Math.max(ZMIN, Math.min((vw - left - 24) / W, (vh - top - 70) / h, 1.3));
+    // длинный раздел теории не ужимаем до нечитаемого: показываем начало, дальше доску двигают
+    const z = Math.max(ZMIN, Math.min((vw - left - 24) / W, Math.max((vh - top - 70) / h, S().th ? 0.8 : 0), 1.3));
     delete views[S().key];
     V = { x: left, y: top, z };
     apply();
@@ -432,6 +453,7 @@
   }
   function down(e) {
     e.preventDefault();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // ползунок анимации не держит клавиши
     if (e.pointerType === 'touch') {
       touches.set(e.pointerId, scr(e));
       if (touches.size === 2) { cancelDrag(); drag = { pinch: true }; paint(); return; }
@@ -528,14 +550,14 @@
   // ---- ответ и решение ----
   function toggleAns() {
     const s = S(), el = root.querySelector('.cm-ans');
-    if (s.blank) return;
+    if (!s.t) return;
     el.hidden = !el.hidden;
     if (!el.hidden) el.innerHTML = `Ответ: <b>${window.taskRender.answerHtml(s.t)}</b>`;
     ui();
   }
   function toggleSol() {
     const s = S(), box = root.querySelector('.cm-sol'), body = box.querySelector('.cm-sol-b');
-    if (s.blank) return;
+    if (!s.t) return;
     box.hidden = !box.hidden;
     ui();
     if (box.hidden) return;
@@ -554,9 +576,15 @@
     cur = i;
     render();
   }
+  // «Теория» / «Задачи»: на тот лист этой части, где были в прошлый раз
+  function goPart(part) {
+    if (S().part === part) return;
+    const i = slides.findIndex(s => s.key === lastIn[part]);
+    go(i >= 0 ? i : slides.findIndex(s => s.part === part));
+  }
   function addBlank() {
     if (drag) return;
-    const s = S(), after = s.blank ? s.after : s.t.id;
+    const s = S(), after = s.blank ? s.after : s.id;
     store.blank[after] = (store.blank[after] || 0) + 1;
     save();
     buildSlides();
@@ -738,8 +766,8 @@
   async function pdf() {
     if (pdfBusy) return;
     pdfBusy = true;
-    // задачи берём все, пустые чистые листы пропускаем
-    const lesson = L, list = slides.filter(s => !s.blank || (store.ink[s.key] || []).some(st => st.m !== 'er'));
+    // задачи берём все, разделы теории и чистые листы — только с записями
+    const lesson = L, list = slides.filter(s => s.t || (store.ink[s.key] || []).some(st => st.m !== 'er'));
     const holder = document.createElement('div');
     holder.className = 'cm-holder';
     root.appendChild(holder);
@@ -752,7 +780,7 @@
         flash(`Готовлю PDF: ${i + 1} из ${list.length}…`, true);
         await out.add(await slideBlock(s, css, holder));
       }
-      await out.add(await answersBlock(css, holder));
+      if (tasks.length) await out.add(await answersBlock(css, holder));
       const pages = await out.end();
       const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0');
       a.href = URL.createObjectURL(makePdf(pages));
@@ -778,6 +806,8 @@
     on('[data-shape]', d => d.shape === shape);
     on('[data-color]', d => d.color === color);
     on('[data-size]', d => +d.size === size);
+    on('[data-part]', d => d.part === s.part);
+    root.querySelector('.cm-parts').hidden = !theory.length || !tasks.length;
     root.querySelector('.cm-opt').hidden = !['pen', 'hl', 'shape'].includes(tool);
     root.querySelector('.cm-o-sh').hidden = tool !== 'shape';
     c('undo')[0].disabled = !(undo[k] || []).length;
@@ -787,7 +817,7 @@
     c('next')[0].disabled = cur === slides.length - 1;
     c('unblank')[0].hidden = !s.blank;
     const sol = !root.querySelector('.cm-sol').hidden, right = root.querySelector('.cm-right');
-    right.querySelector('[data-c=ans]').disabled = right.querySelector('[data-c=sol]').disabled = !!s.blank;
+    right.querySelector('[data-c=ans]').disabled = right.querySelector('[data-c=sol]').disabled = !s.t;
     right.querySelector('[data-c=sol]').setAttribute('aria-pressed', String(sol));
     right.querySelector('[data-c=ans]').setAttribute('aria-pressed', String(!root.querySelector('.cm-ans').hidden));
     root.classList.toggle('with-sol', sol);
@@ -808,6 +838,7 @@
     b.blur();   // иначе пробел («Рука») нажимал бы последнюю кнопку
     const d = b.dataset;
     if (d.tool) setTool(d.tool);
+    else if (d.part) goPart(d.part);
     else if (d.shape) { shape = d.shape; ui(); }
     else if (d.color) setColor(d.color);
     else if (d.size) { size = +d.size; ui(); }
@@ -840,11 +871,14 @@
   }
 
   // ---- открыть / закрыть ----
-  function open(lesson, list) {
-    if (!list.length) return;
+  // sections — разделы конспекта [{title, html}]
+  function open(lesson, list, sections) {
+    if (!list.length && !(sections || []).length) return;
     if (L) saveNow();
     L = lesson;
     tasks = list;
+    theory = sections || [];
+    lastIn = {};
     views = {}; undo = {}; redo = {};
     loadStore();
     buildSlides();
