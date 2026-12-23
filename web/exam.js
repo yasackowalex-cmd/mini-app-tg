@@ -19,6 +19,7 @@
     try { return localStorage.getItem('examKind') === 'ОГЭ'; } catch (e) { return false; }
   })();
   const EXAM = OGE ? 'ОГЭ' : 'ЕГЭ', PTS = OGE ? OGE_POINTS : KIM_POINTS;
+  window.EXAM = EXAM;   // справочные данные (ref.js) открываются по экзамену страницы
   const KIMS = Object.keys(PTS).map(Number);
   const P1_LAST = OGE ? 16 : 20; // последний номер с автопроверкой; дальше — развёрнутый ответ и самооценка
   const MAX = OGE ? 39 : 45, PART1_MAX = KIMS.filter(k => k <= P1_LAST).reduce((a, k) => a + PTS[k], 0);

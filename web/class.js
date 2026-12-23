@@ -109,6 +109,7 @@
         <button class="cm-b cm-t" type="button" data-c="ans" title="Ответ (A)">Ответ</button>
         <button class="cm-b cm-t" type="button" data-c="sol" title="Решение (S)">Решение</button>
         <button class="cm-b cm-t" type="button" data-c="pdf" title="Скачать занятие: все листы с записями">PDF</button>
+        <button class="cm-b cm-t" type="button" data-c="ref" title="Справочные данные (R)">Справка</button>
         ${btn('data-c="full"', 'full', 'Во весь экран (F)')}
       </div>
       <div class="cm-ans cm-p" hidden></div>
@@ -844,12 +845,12 @@
     else if (d.size) { size = +d.size; ui(); }
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(undo, redo), redo: () => step(redo, undo), full: fullscreen, pdf, fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      undo: () => step(undo, redo), redo: () => step(redo, undo), full: fullscreen, pdf, ref, fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
       clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть всё на листе. Вернуть можно через Ctrl+Z.')) { sel.clear(); change([]); } },
     }[d.c] || (() => {}))();
   }
   function onKey(e) {
-    if (!L || root.hidden) return;
+    if (!L || root.hidden || (window.refSheet && window.refSheet.isOpen())) return;
     if (e.target.closest && e.target.closest('input, textarea, select')) return;
     const k = e.key, ctrl = e.ctrlKey || e.metaKey;
     if (drag) { if (k === 'Escape') { cancelDrag(); paint(); } return; }
@@ -865,10 +866,13 @@
     };
     // буквы — по коду клавиши, чтобы работали и в русской раскладке
     const codes = { KeyV: () => setTool('sel'), KeyH: () => setTool('hand'), KeyP: () => setTool('pen'), KeyM: () => setTool('hl'), KeyL: () => setTool('shape'), KeyE: () => setTool('er'),
-      KeyA: toggleAns, KeyS: toggleSol, KeyF: fullscreen, KeyN: addBlank };
+      KeyA: toggleAns, KeyS: toggleSol, KeyF: fullscreen, KeyN: addBlank, KeyR: ref };
     const f = map[k] || codes[e.code] || (/^[1-5]$/.test(k) ? () => setColor(COLORS[+k - 1]) : null);
     if (f) { e.preventDefault(); f(); }
   }
+
+  // справочные данные экзамена урока (web/ref.js) — окном поверх доски, в том числе на весь экран
+  function ref() { if (window.refSheet) window.refSheet.open(/^oge-/.test(L.id) ? 'ОГЭ' : 'ЕГЭ', root); }
 
   // ---- открыть / закрыть ----
   // sections — разделы конспекта [{title, html}]
