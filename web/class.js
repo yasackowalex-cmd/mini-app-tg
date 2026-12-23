@@ -171,7 +171,7 @@
   // ---- указатель. Windows прячет стрелку, когда работает перо планшета, поэтому рисуем указатель сами:
   // над доской — карандаш (ластик, рука, …), над кнопками для пера — стрелка; у мыши там остаётся обычная ----
   const CUR = {
-    pen: () => `<svg width="30" height="30" viewBox="0 0 30 30" style="left:-2px;top:-28px"><path d="M2 28l2.2-8L20 4.200a2.8 2.8 0 014 0l1.8 1.800a2.8 2.8 0 010 4L10 25.800z" fill="#FFD166" stroke="#1B1F3B" stroke-width="1.5" stroke-linejoin="round"/><path d="M17.5 6.700l5.8 5.8" stroke="#1B1F3B" stroke-width="1.5"/><path d="M2 28l1.3-4.7 3.4 3.400z" fill="${color}" stroke="${color}"/></svg>`,
+    pen: () => `<svg width="19" height="19" viewBox="0 0 30 30" style="left:-1.3px;top:-17.7px"><path d="M2 28l2.2-8L20 4.200a2.8 2.8 0 014 0l1.8 1.800a2.8 2.8 0 010 4L10 25.800z" fill="#FFD166" stroke="#1B1F3B" stroke-width="1.5" stroke-linejoin="round"/><path d="M17.5 6.700l5.8 5.8" stroke="#1B1F3B" stroke-width="1.5"/><path d="M2 28l1.3-4.7 3.4 3.400z" fill="${color}" stroke="${color}"/></svg>`,
     er: () => '<svg width="22" height="22" viewBox="0 0 22 22" style="left:-11px;top:-11px"><circle cx="11" cy="11" r="9" fill="#ffffffb0" stroke="#1B1F3B" stroke-width="1.5"/></svg>',
     shape: () => `<svg width="22" height="22" viewBox="0 0 22 22" style="left:-11px;top:-11px"><path d="M11 1v20M1 11h20" stroke="#fff" stroke-width="4"/><path d="M11 1v20M1 11h20" stroke="${color}" stroke-width="1.8"/></svg>`,
     hand: () => `<svg width="28" height="28" viewBox="0 0 24 24" style="left:-14px;top:-12px" fill="#fff" stroke="#1B1F3B" stroke-width="1.5" stroke-linejoin="round">${I.hand}</svg>`,
@@ -192,12 +192,13 @@
   function pageHtml(s) {
     if (s.blank) return '';
     const t = s.t, c = window.taskRender.conditionHtml(t);
-    return (`<div class="cm-meta">${tasks.indexOf(t) + 1}.${t.kim ? ` <span>КИМ ${esc(t.kim)}</span>` : ''}</div>${c.html}` +
-      (c.rest.length ? `<div class="figs">${c.rest.map(src => `<img src="${src}" alt="Рисунок к задаче">`).join('')}</div>` : ''))
+    return (`<span class="cm-num">${tasks.indexOf(t) + 1}</span>${c.html}` +
+      (c.rest.length ? `<div class="figs">${c.rest.map(src => `<img src="${src}" alt="Рисунок к задаче">`).join('')}</div>` : '') +
+      `<p class="cm-meta">${[t.kim ? `КИМ ${esc(t.kim)}` : '', esc(t.id)].filter(Boolean).join(' · ')}</p>`)
       .replace(/ loading="lazy"/g, '');   // рисунки нужны сразу: и для размера карточки, и для PDF
   }
   // рисунки на доске крупнее, чем в карточке банка
-  const fitImg = img => { if (img.naturalWidth) img.style.width = Math.min(img.naturalWidth * 1.35, W - 80) + 'px'; };
+  const fitImg = img => { if (img.naturalWidth) img.style.width = Math.min(img.naturalWidth * 1.35, W - 140) + 'px'; };
   function fillCard(el, s) {
     el.innerHTML = pageHtml(s);
     return Promise.all([...el.querySelectorAll('img')].map(img => img.complete ? fitImg(img)
@@ -588,10 +589,14 @@
     return false;
   }
 
-  // ---- PDF: каждый лист — страница A4, файл собирается здесь и сразу скачивается ----
-  // Страница рисуется как картинка: карточка задачи через SVG foreignObject (стили, шрифты и рисунки
-  // вложены внутрь), поверх записи с доски. Из картинок JPEG собирается простой PDF.
-  const PW = 842, PH = 595;     // A4 альбомный, пункты
+  // ---- PDF в оформлении листа подборки (print.css): A4, CMU Serif, колонтитул, номера задач в рамке, ответы в конце ----
+  // Листы доски идут друг за другом, записи — поверх задачи. Карточка на доске свёрстана тем же шрифтом и той же
+  // ширины, что в PDF, иначе строки переносились бы по-другому и записи съехали бы. Страница рисуется как картинка:
+  // карточка — через SVG foreignObject (стили, шрифты и рисунки вложены внутрь); из JPEG собирается простой PDF.
+  const PW = 595, PH = 842, MX = 51, MB = 51;   // A4 и поля, пункты
+  const TOP = 62, K = 3.2;                      // верх текста; пикселей на пункт
+  const CROP = [40, 24, W - 40];                // поля карточки в PDF не нужны: слева, сверху, справа
+  const PT = (PW - 2 * MX) / (CROP[2] - CROP[0]);   // пунктов в единице доски: 24 → 11,6 пт
   const dataUrl = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
   const urlData = {};
   const inline = u => urlData[u] || (urlData[u] = fetch(u).then(r => { if (!r.ok) throw new Error(u); return r.blob(); }).then(dataUrl).catch(() => { delete urlData[u]; return ''; }));
@@ -618,12 +623,8 @@
     }
     return out.join('\n');
   }
-  async function cardImage(s, css, k, holder) {
-    const el = document.createElement('div');
-    el.className = 'cm-card cm-page cond';
-    holder.innerHTML = '';
-    holder.appendChild(el);
-    await fillCard(el, s);
+  // элемент шириной W → картинка
+  async function shot(el, css) {
     const h = Math.ceil(el.offsetHeight);
     await Promise.all([...el.querySelectorAll('img')].map(async img => {
       const d = await inline(img.src);
@@ -631,36 +632,89 @@
       img.style.height = img.offsetHeight + 'px';
       img.src = d;
     }));
-    const wrap = document.createElement('div'), st = document.createElement('style');
-    wrap.setAttribute('class', 'cm-shot');
+    const wrap = document.createElement('div'), st = document.createElement('style'), k = 1.7;
+    wrap.className = 'cm-shot';
     st.textContent = css;
     wrap.append(st, el);
-    const xml = new XMLSerializer().serializeToString(wrap);
     const img = new Image();
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(W * k)}" height="${Math.ceil(h * k)}" viewBox="0 0 ${W} ${h}"><foreignObject width="${W}" height="${h}">${xml}</foreignObject></svg>`);
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${W * k}" height="${h * k}" viewBox="0 0 ${W} ${h}"><foreignObject width="${W}" height="${h}">${new XMLSerializer().serializeToString(wrap)}</foreignObject></svg>`);
     await img.decode();
     return { img, h };
   }
-  async function pageJpeg(s, css, holder) {
-    const strokes = (store.ink[s.key] || []).filter(st => st.p.length);
-    const drawn = strokes.filter(st => st.m !== 'er').map(boxOf), K = 2.6;   // пикселей на пункт
-    // сначала меряем карточку в обычном масштабе, потом рисуем её под размер страницы
-    let c = s.blank ? null : await cardImage(s, css, 1, holder);
-    const b = union([...(c ? [[0, 0, W, c.h]] : []), ...drawn]), m = 24;
-    const f = Math.min((PW - 2 * m) / (b[2] - b[0]), (PH - 2 * m) / (b[3] - b[1]), 0.8) * K;
-    if (c) c = await cardImage(s, css, f, holder);
-    const page = document.createElement('canvas'), over = document.createElement('canvas');
-    page.width = over.width = Math.round(PW * K); page.height = over.height = Math.round(PH * K);
-    const g = page.getContext('2d'), o = over.getContext('2d'), tx = m * K - b[0] * f, ty = m * K - b[1] * f;
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, page.width, page.height);
-    if (c) g.drawImage(c.img, tx, ty, W * f, c.h * f);
-    o.setTransform(f, 0, 0, f, tx, ty);
-    strokes.forEach(st => drawStroke(o, st));
-    g.drawImage(over, 0, 0);
-    const blob = await new Promise(ok => page.toBlob(ok, 'image/jpeg', 0.92));
-    return { data: new Uint8Array(await blob.arrayBuffer()), w: page.width, h: page.height };
+  // блок листа: {img, h — карточка (если есть), box — что показать в координатах доски, strokes}
+  async function slideBlock(s, css, holder) {
+    const strokes = (store.ink[s.key] || []).filter(st => st.p.length), boxesOf = strokes.filter(st => st.m !== 'er').map(boxOf);
+    if (s.blank) return { strokes, box: union(boxesOf) };
+    const el = document.createElement('div');
+    el.className = 'cm-card cm-page cond';
+    holder.replaceChildren(el);
+    await fillCard(el, s);
+    const c = await shot(el, css);
+    return { ...c, strokes, box: union([[CROP[0], CROP[1], CROP[2], c.h - 16], ...boxesOf]) };
+  }
+  async function answersBlock(css, holder) {
+    const el = document.createElement('div');
+    el.className = 'cm-card cm-page cm-answers cond';
+    el.innerHTML = `<h2>Ответы</h2><table><tbody>${tasks.map((t, i) =>
+      `<tr><td><b>${i + 1}</b></td><td>${window.taskRender.answerHtml(t)}</td><td class="cm-id">${esc(t.id)}</td></tr>`).join('')}</tbody></table>`;
+    holder.replaceChildren(el);
+    const c = await shot(el, css);
+    return { ...c, strokes: [], box: [CROP[0], CROP[1], CROP[2], c.h - 16], newPage: true };
+  }
+  // раскладка блоков по страницам; готовая страница — {data, w, h}
+  function pdfPages(exam, title) {
+    const pages = [], page = document.createElement('canvas'), g = page.getContext('2d');
+    page.width = Math.round(PW * K); page.height = Math.round(PH * K);
+    let y = 0, n = 0, used = false;
+    const text = (str, x, yy, font, align) => { g.font = font; g.textAlign = align; g.fillText(str, x, yy); };
+    const start = () => {
+      n++;
+      used = false;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, page.width, page.height);
+      g.setTransform(K, 0, 0, K, 0, 0);
+      g.fillStyle = '#000';
+      text(exam, MX, 40, 'italic 10px "CMU Serif"', 'left');
+      text('САНЯ ДАЙ СОТКУ', PW - MX, 40, 'italic 10px "CMU Serif"', 'right');
+      g.fillRect(MX, 44, PW - 2 * MX, 0.4);
+      text(String(n), PW / 2, PH - 26, '10px "CMU Serif"', 'center');
+      y = TOP;
+    };
+    const flush = async () => {
+      const blob = await new Promise(ok => page.toBlob(ok, 'image/jpeg', 0.92));
+      pages.push({ data: new Uint8Array(await blob.arrayBuffer()), w: page.width, h: page.height });
+    };
+    start();
+    // заголовок по центру, длинный — в несколько строк
+    g.font = '700 15px "CMU Serif"';
+    title.split(' ').reduce((lines, w) => {
+      const l = lines[lines.length - 1];
+      if (l && g.measureText(l + ' ' + w).width <= PW - 2 * MX) lines[lines.length - 1] = l + ' ' + w; else lines.push(w);
+      return lines;
+    }, []).forEach(l => { y += 14; text(l, PW / 2, y, '700 15px "CMU Serif"', 'center'); y += 5; });
+    y += 14;
+    return {
+      async add(b) {
+        const [x1, y1, x2, y2] = b.box, fw = Math.min(PT, (PW - 2 * MX) / (x2 - x1));
+        const full = PH - MB - TOP;
+        if (used && (b.newPage || y + Math.min((y2 - y1) * fw, full) > PH - MB)) { await flush(); start(); }
+        const f = Math.min(fw, (PH - MB - y) / (y2 - y1)), tx = MX - x1 * f, ty = y - y1 * f;
+        if (b.img) {
+          const sy = CROP[1], sh = b.h - sy;
+          g.drawImage(b.img, 0, sy * b.img.height / b.h, b.img.width, sh * b.img.height / b.h, tx, ty + sy * f, W * f, sh * f);
+        }
+        const over = document.createElement('canvas'), o = over.getContext('2d');
+        over.width = page.width; over.height = page.height;
+        o.setTransform(K * f, 0, 0, K * f, K * tx, K * ty);
+        b.strokes.forEach(st => drawStroke(o, st));
+        g.drawImage(over, 0, 0, PW, PH);
+        y += (y2 - y1) * f + 17;
+        used = true;
+      },
+      async end() { await flush(); return pages; },
+    };
   }
   function makePdf(pages) {
     const enc = new TextEncoder(), parts = [], at = [];
@@ -672,7 +726,7 @@
     obj(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`);
     pages.forEach((p, i) => {
       const n = 3 + i * 3, c = `q ${PW} 0 0 ${PH} 0 0 cm /I Do Q`;
-      obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /I ${n + 2} 0 R >> >> /Contents ${n + 1} 0 R >>`);
+      obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /I ${n + 2} 0 R >> >> /Contents ${n + 1} 0 R\n/Annots [<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [${PW - MX - 105} ${PH - 45} ${PW - MX} ${PH - 28}] /A << /S /URI /URI (https://t.me/physics_is_phun_bot) >> >>] >>`);
       obj(n + 1, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
       obj(n + 2, `<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.data.length} >>\nstream\n`, p.data, '\nendstream');
     });
@@ -684,19 +738,22 @@
   async function pdf() {
     if (pdfBusy) return;
     pdfBusy = true;
-    // листы без записей: задачи берём, пустые чистые листы пропускаем
+    // задачи берём все, пустые чистые листы пропускаем
     const lesson = L, list = slides.filter(s => !s.blank || (store.ink[s.key] || []).some(st => st.m !== 'er'));
     const holder = document.createElement('div');
     holder.className = 'cm-holder';
     root.appendChild(holder);
     try {
       flash('Готовлю PDF…', true);
-      const css = await cssText(), pages = [];
-      for (const s of list) {
+      await Promise.all(['', 'italic ', '700 '].map(f => document.fonts.load(f + '10px "CMU Serif"', 'Ая1')));
+      const css = await cssText(), out = pdfPages(lesson.exam || 'ЕГЭ', `Урок ${lesson.topic}. ${lesson.title}`);
+      for (const [i, s] of list.entries()) {
         if (L !== lesson) return;
-        flash(`Готовлю PDF: ${pages.length + 1} из ${list.length}…`, true);
-        pages.push(await pageJpeg(s, css, holder));
+        flash(`Готовлю PDF: ${i + 1} из ${list.length}…`, true);
+        await out.add(await slideBlock(s, css, holder));
       }
+      await out.add(await answersBlock(css, holder));
+      const pages = await out.end();
       const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0');
       a.href = URL.createObjectURL(makePdf(pages));
       a.download = `Урок ${lesson.topic} ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.pdf`;
