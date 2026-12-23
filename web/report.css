@@ -42,13 +42,14 @@ h3 { font-size: 14px; margin: 10px 0 4px; }
 .chart circle.ext { fill: #fff; stroke: var(--blue); stroke-width: 2.5; }
 .chart rect.ok { fill: var(--blue); }
 .chart rect.bad { fill: var(--neutral); }
+.chart rect.half { fill: var(--orange); }
 .legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin: 4px 0 0; }
 .legend .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; margin-left: 8px; }
 .legend .dot:first-child, .legend .sq:first-child, .legend .kc:first-child { margin-left: 0; }
 .legend .dot.app { background: var(--blue); }
 .legend .dot.ext { border: 2.5px solid var(--blue); }
 .legend .sq { width: 12px; height: 12px; border-radius: 3px; display: inline-block; margin-left: 8px; }
-.legend .sq.ok { background: var(--blue); } .legend .sq.bad { background: var(--neutral); }
+.legend .sq.ok { background: var(--blue); } .legend .sq.bad { background: var(--neutral); } .legend .sq.half { background: var(--orange); }
 
 .tbl { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13.5px; }
 .tbl th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); padding: 4px 6px; }
@@ -64,8 +65,8 @@ h3 { font-size: 14px; margin: 10px 0 4px; }
 .legend .kc { display: inline-block; width: 13px; height: 13px; border-radius: 4px; margin-left: 8px; }
 
 .hbars { list-style: none; padding: 0; margin: 4px 0 0; }
-.hbars li { display: grid; grid-template-columns: 190px 1fr 130px; gap: 10px; align-items: center; padding: 3px 0; font-size: 14px; }
-.hbars.hw li { grid-template-columns: 260px 1fr 130px; font-size: 13px; }
+.hbars li { display: grid; grid-template-columns: 190px 1fr 150px; gap: 10px; align-items: center; padding: 3px 0; font-size: 14px; }
+.hbars.hw li { grid-template-columns: 240px 1fr 190px; font-size: 13px; }
 .hbars .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hb { height: 10px; border-radius: 5px; background: #EEF0F4; overflow: hidden; }
 .hb span { display: block; height: 100%; border-radius: 5px; }
