@@ -34,10 +34,17 @@
     "kim": 13,
     "date": "2026-12-22 15:15",
     "tg_message_id": 689
+   },
+   {
+    "id": "fipi_E0F59A",
+    "section": "Квантовая физика",
+    "kim": 16,
+    "date": "2026-12-24 15:15",
+    "tg_message_id": 691
    }
   ],
   "skipped": {},
-  "last_section": "Оптика",
-  "last_slot": "2026-12-22"
+  "last_section": "Квантовая физика",
+  "last_slot": "2026-12-24"
  }
 }
