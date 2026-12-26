@@ -1,12 +1,12 @@
-// Режим занятия: учитель ведёт урок без презентации. Сначала теория — разделы конспекта урока, потом задачи
-// занятия (поле class урока, задачи банка, не из ДЗ); у каждого раздела и задачи своя бесконечная доска,
-// ответ и решение задачи по кнопке.
-// Устройство доски — как в привычных онлайн-досках: инструменты слева, листы внизу, масштаб справа внизу;
-// колесо мыши — масштаб к курсору, правая кнопка / пробел / «Рука» — двигать доску.
-// Координаты записей — в системе доски (карточка задачи шириной W стоит в точке 0,0), экран — это окно
-// {x, y, z} на доску, поэтому записи не съезжают относительно текста ни при каком размере экрана.
-// Записи хранятся в этом браузере (localStorage, ключ cm:<урок>).
-// Открывается адресом #class=<урок> (lesson.js) — window.classMode.open(L, tasks, theory).
+// Режим занятия: учитель ведёт урок без презентации. На доске один столбец сверху вниз: разделы конспекта урока,
+// потом задачи занятия (поле class урока, задачи банка, не из ДЗ); записи — поверх, справа и под каждой задачей,
+// ответ и решение по кнопке. Та же доска открывается без урока: с задачами из подборки или пустая.
+// Устройство доски — как в привычных онлайн-досках: инструменты слева, переходы внизу, масштаб справа внизу;
+// колесо мыши листает столбец, Ctrl + колесо — масштаб к курсору, правая кнопка / пробел / «Рука» — двигать доску.
+// Записи хранятся по блокам столбца в координатах блока (карточка шириной W стоит в точке 0,0). Место блока в столбце
+// считает layout(), поэтому записи не съезжают относительно текста, если соседние блоки стали длиннее или добавились.
+// Экран — окно {x, y, z} на доску. Записи лежат в этом браузере (localStorage, ключ cm:<урок или доска>).
+// Открывается адресом #class=<урок> или #board=<доска> (lesson.js) — window.classMode.open(L, tasks, theory).
 (function () {
   'use strict';
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,6 +15,9 @@
   const COLORS = ['#1B1F3B', '#0066FF', '#E53935', '#1E8E3E', '#FF6B35'];
   const SIZES = [2, 4, 8];
   const ZMIN = 0.15, ZMAX = 5;
+  const LEFT = 132, TOPBAR = 72;   // место на экране под инструменты с их цветами и под верхние панели
+  // место для записей под карточкой: у задачи, у раздела теории; если записи подходят к краю, оно растёт само
+  const ROOM_T = 360, ROOM_S = 90, GROW = 160, SHEET = 600;
   const SHAPES = { line: 'Отрезок', arrow: 'Стрелка', rect: 'Прямоугольник', ell: 'Эллипс' };
 
   const svg = (d, extra = '') => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
@@ -40,17 +43,17 @@
     plus: '<path d="M6 12h12M12 6v12"/>',
   };
 
-  let L = null, tasks = [], theory = [], lastIn = {}, slides = [], cur = 0, store = null;
+  let L = null, tasks = [], theory = [], lastIn = {}, blocks = [], cur = 0, store = null;
   let tool = 'pen', shape = 'arrow', color = COLORS[0], size = 1;
-  let root, board, card, cv, live, cursor, ctx, lctx, V = { x: 0, y: 0, z: 1 }, vw = 0, vh = 0;
-  let views = {}, undo = {}, redo = {}, sel = new Set();
+  let root, board, col, cv, live, cursor, ctx, lctx, V = { x: 0, y: 0, z: 1 }, vw = 0, vh = 0;
+  let past = [], future = [], sel = new Set(), fitted = true, els = new Map(), cardSize;
 
-  // ---- хранилище: вставленные чистые листы и записи по листам ----
+  // ---- хранилище: вставленные чистые листы и записи по блокам ----
   const key = () => 'cm:' + L.id;
   function loadStore() {
     try { store = JSON.parse(localStorage.getItem(key())) || {}; } catch (e) { store = {}; }
     store.blank = store.blank || {};     // id задачи или раздела теории → число чистых листов после неё
-    store.ink = store.ink || {};         // ключ листа → [штрих]
+    store.ink = store.ink || {};         // ключ блока → [штрих]
   }
   let saveTimer = 0;
   function saveNow() {
@@ -63,37 +66,58 @@
   }
   function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
 
-  function buildSlides() {
-    slides = [];
+  // блоки столбца: {key, id, part, th | t | blank, el, y — где стоит карточка, y0…y1 — вся полоса блока, h}
+  function buildBlocks() {
+    const list = [];
     const add = (s, id, part) => {
-      slides.push({ ...s, id, part });
-      for (let i = 1; i <= (store.blank[id] || 0); i++) slides.push({ key: `b:${id}:${i}`, blank: true, after: id, i, part });
+      list.push({ ...s, id, part });
+      for (let i = 1; i <= (store.blank[id] || 0); i++) list.push({ key: `b:${id}:${i}`, blank: true, after: id, i, part });
     };
     // раздел узнаём по названию: конспект могут дополнить, а записи должны остаться у своего раздела
     theory.forEach(th => add({ key: 's:' + th.title, th }, 's:' + th.title, 'theory'));
     tasks.forEach(t => add({ key: 't:' + t.id, t }, t.id, 'tasks'));
+    if (!list.length) add({ key: 'free', blank: true, free: true }, 'free', 'tasks');
+    // готовые карточки не пересоздаём: в них уже загружены рисунки и анимации
+    list.forEach(b => {
+      b.el = els.get(b.key);
+      if (b.el) return;
+      b.el = document.createElement('div');
+      b.el.className = 'cm-card cm-page cond' + (b.free ? ' cm-free' : '');
+      els.set(b.key, b.el);
+      if (!b.blank) { fillCard(b.el, b); cardSize.observe(b.el); }
+    });
+    blocks = list;
+    col.replaceChildren(...list.map(b => b.el));
+    cur = Math.min(cur, list.length - 1);
   }
-  const S = () => slides[cur];
-  const ink = () => store.ink[S().key] || [];
-  // любое изменение листа — новый массив штрихов (сами штрихи не меняются), поэтому отмена хранит прежние массивы
-  function change(arr) {
-    const k = S().key;
-    (undo[k] = undo[k] || []).push(ink());
-    redo[k] = [];
-    setInk(arr);
-  }
-  function setInk(arr) {
-    store.ink[S().key] = arr;
+  const S = () => blocks[cur];
+  const inkOf = b => store.ink[b.key] || [];
+  const hasInk = b => inkOf(b).some(st => st.m !== 'er');
+
+  // Любое изменение — новые массивы штрихов (сами штрихи не меняются), поэтому для отмены хватает копии оглавления.
+  const snapshot = () => ({ ink: { ...store.ink }, blank: { ...store.blank } });
+  function remember(snap) { past.push(snap); if (past.length > 300) past.shift(); future = []; }
+  // patch — {ключ блока: новый массив штрихов}
+  function change(patch) {
+    remember(snapshot());
+    Object.assign(store.ink, patch);
     save();
-    paint();
-    ui();
+    layout();
   }
   function step(from, to) {
-    const k = S().key;
-    if (!(from[k] || []).length) return;
-    (to[k] = to[k] || []).push(ink());
+    if (!from.length || drag) return;
+    to.push(snapshot());
+    const snap = from.pop(), was = store.ink;
+    store.ink = { ...snap.ink };
+    const n = JSON.stringify(store.blank) !== JSON.stringify(snap.blank);
+    store.blank = { ...snap.blank };
     sel.clear();
-    setInk(from[k].pop());
+    save();
+    if (n) buildBlocks();
+    layout();
+    // изменение не на экране — показываем его
+    const list = blocks.filter(b => (was[b.key] || []).length !== inkOf(b).length || inkOf(b).some((st, i) => st !== was[b.key][i]));
+    if (list.length && !list.some(b => b.y1 * V.z + V.y > TOPBAR && b.y0 * V.z + V.y < vh - 60)) goTo(blocks.indexOf(list[0]));
   }
 
   // ---- разметка ----
@@ -103,12 +127,12 @@
     root.id = 'cm';
     root.className = 'cm';
     root.innerHTML = `
-      <div class="cm-board"><div class="cm-card cm-page cond"></div><canvas class="cm-cv"></canvas><canvas class="cm-live"></canvas></div>
-      <div class="cm-p cm-top">${btn('data-c="close"', 'close', 'Закрыть (Esc)')}<span class="cm-ttl"></span></div>
+      <div class="cm-board"><div class="cm-stack"></div><canvas class="cm-cv"></canvas><canvas class="cm-live"></canvas></div>
+      <div class="cm-p cm-top">${btn('data-c="close"', 'close', 'Закрыть (Esc)')}<span class="cm-ttl"></span><input class="cm-name" maxlength="80" aria-label="Название доски" title="Название доски: можно изменить" autocomplete="off" hidden></div>
       <div class="cm-p cm-right">
         <button class="cm-b cm-t" type="button" data-c="ans" title="Ответ (A)">Ответ</button>
         <button class="cm-b cm-t" type="button" data-c="sol" title="Решение (S)">Решение</button>
-        <button class="cm-b cm-t" type="button" data-c="pdf" title="Скачать занятие: все листы с записями">PDF</button>
+        <button class="cm-b cm-t" type="button" data-c="pdf" title="Скачать занятие с записями">PDF</button>
         <button class="cm-b cm-t" type="button" data-c="ref" title="Справочные данные (R)">Справка</button>
         ${btn('data-c="full"', 'full', 'Во весь экран (F)')}
       </div>
@@ -125,7 +149,7 @@
         <div class="cm-p">
           ${btn('data-c="undo"', 'undo', 'Отменить (Ctrl+Z)')}
           ${btn('data-c="redo"', 'redo', 'Вернуть (Ctrl+Y)')}
-          ${btn('data-c="clear"', 'trash', 'Стереть всё на листе')}
+          ${btn('data-c="clear"', 'trash', 'Стереть все записи у этой задачи')}
         </div>
       </div>
       <div class="cm-p cm-opt">
@@ -135,17 +159,17 @@
       </div>
       <div class="cm-p cm-pages">
         <span class="cm-parts"><button class="cm-b cm-t" type="button" data-part="theory" title="Конспект урока">Теория</button><button class="cm-b cm-t" type="button" data-part="tasks" title="Задачи занятия">Задачи</button></span>
-        ${btn('data-c="prev"', 'prev', 'Предыдущий лист (←)')}<span class="cm-cnt"></span>${btn('data-c="next"', 'next', 'Следующий лист (→)')}
-        <button class="cm-b cm-t" type="button" data-c="blank" title="Чистый лист после этого (N)">+ Лист</button>
+        ${btn('data-c="prev"', 'prev', 'Предыдущая задача (←)')}<span class="cm-cnt"></span>${btn('data-c="next"', 'next', 'Следующая задача (→)')}
+        <button class="cm-b cm-t" type="button" data-c="blank" title="Чистый лист под этой задачей (N)">+ Лист</button>
         <button class="cm-b cm-t" type="button" data-c="unblank" title="Удалить этот чистый лист" hidden>Удалить лист</button>
       </div>
-      <div class="cm-p cm-zoom">${btn('data-c="zout"', 'minus', 'Мельче (−)')}<button class="cm-b cm-t cm-pct" type="button" data-c="fit" title="Показать задачу целиком (0)"></button>${btn('data-c="zin"', 'plus', 'Крупнее (+)')}</div>
-      <aside class="cm-sol" hidden><div class="cm-sol-h"><b>Решение</b>${btn('data-c="sol"', 'close', 'Закрыть решение')}</div><div class="cm-sol-b cond"></div></aside>
+      <div class="cm-p cm-zoom">${btn('data-c="zout"', 'minus', 'Мельче (−)')}<button class="cm-b cm-t cm-pct" type="button" data-c="fit" title="По ширине, к началу задачи (0)"></button>${btn('data-c="zin"', 'plus', 'Крупнее (+)')}</div>
+      <aside class="cm-sol" hidden><div class="cm-sol-h"><b></b>${btn('data-c="solx"', 'close', 'Закрыть решение')}</div><div class="cm-sol-b cond"></div></aside>
       <div class="cm-flash" role="status" hidden></div>
       <div class="cm-cur" hidden></div>`;
     document.body.appendChild(root);
     const q = s => root.querySelector(s);
-    board = q('.cm-board'); card = q('.cm-card'); cv = q('.cm-cv'); live = q('.cm-live'); cursor = q('.cm-cur');
+    board = q('.cm-board'); col = q('.cm-stack'); cv = q('.cm-cv'); live = q('.cm-live'); cursor = q('.cm-cur');
     ctx = cv.getContext('2d'); lctx = live.getContext('2d');
     root.addEventListener('click', onClick);
     root.addEventListener('contextmenu', e => e.preventDefault());
@@ -159,7 +183,13 @@
     root.addEventListener('pointerdown', moveCursor);
     document.documentElement.addEventListener('pointerleave', () => { cursor.hidden = true; });
     new ResizeObserver(() => { if (L) resize(); }).observe(board);
-    new ResizeObserver(() => { if (L && !S().blank && views[S().key] === undefined) fit(); }).observe(card);
+    // загрузились рисунки или шрифт — карточка стала выше, соседние блоки сдвигаются
+    cardSize = new ResizeObserver(() => { if (L) layout(); });
+    q('.cm-name').addEventListener('change', e => {
+      const v = e.target.value.trim();
+      if (v && L) { L.title = v; L.rename(v); } else if (L) e.target.value = L.title;
+    });
+    q('.cm-name').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); });
     document.addEventListener('keydown', onKey);
     document.addEventListener('keyup', e => { if (e.code === 'Space') { space = false; ui(); } });
     window.addEventListener('blur', () => { space = false; if (L) ui(); });
@@ -198,15 +228,14 @@
   // анимации конспекта лежат под холстом: над их ползунками и кнопками холст пропускает нажатия, а с «Выделить» —
   // над всей анимацией (там бывают точки, которые тянут)
   function passThrough(e) {
-    if (drag || e.buttons || !S().th) return;
+    if (drag || e.buttons) return;
     const over = el => { const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
-    const inBoard = e.target === live || card.contains(e.target);
-    live.classList.toggle('pass', inBoard && [...card.querySelectorAll(tool === 'sel' ? '.lanim' : '.lanim input, .lanim button')].some(over));
+    const inBoard = e.target === live || col.contains(e.target);
+    live.classList.toggle('pass', inBoard && [...col.querySelectorAll(tool === 'sel' ? '.lanim' : '.lanim input, .lanim button')].some(over));
   }
 
   // ---- карточка задачи или раздела теории ----
   function pageHtml(s) {
-    if (s.blank) return '';
     if (s.th) return s.th.html.replace(/ loading="lazy"/g, '');
     const t = s.t, c = window.taskRender.conditionHtml(t);
     return (`<span class="cm-num">${tasks.indexOf(t) + 1}</span>${c.html}` +
@@ -223,47 +252,89 @@
       : new Promise(ok => { img.onload = () => { fitImg(img); ok(); }; img.onerror = ok; }))]);
   }
 
-  const partCount = s => { const list = slides.filter(x => x.part === s.part); return `${list.indexOf(s) + 1} / ${list.length}`; };
-  function render() {
-    const s = S();
-    drag = null; sel.clear();
-    root.querySelector('.cm-ttl').textContent = `${L.topic}. ${L.title}`;
-    root.querySelector('.cm-cnt').textContent = partCount(s);
-    lastIn[s.part] = s.key;
-    live.classList.remove('pass');
+  // «Задача 3 / 10»; чистый лист считается вместе с задачей, под которой он лежит
+  function counter() {
+    const s = S(), list = blocks.filter(b => b.part === s.part && !b.blank), n = list.filter(b => blocks.indexOf(b) <= cur).length;
+    return list.length ? `${n} / ${list.length}` : '';
+  }
+  const taskNo = t => tasks.indexOf(t) + 1;
+  function setCur(i) {
+    lastIn[blocks[i].part] = blocks[i].key;
+    if (i === cur) return;
+    cur = i;
     root.querySelector('.cm-ans').hidden = true;
-    root.querySelector('.cm-sol').hidden = true;
-    card.hidden = !!s.blank;
-    fillCard(card, s);
-    resize();
-    if (views[s.key]) { V = { ...views[s.key] }; apply(); } else fit();
+    ui();
   }
 
+  // ---- столбец ----
+  // границы записей блока по вертикали
+  function inkSpan(b) {
+    let a = Infinity, z = -Infinity;
+    inkOf(b).forEach(st => { if (st.m !== 'er' && st.p.length) { const q = boxOf(st); a = Math.min(a, q[1]); z = Math.max(z, q[3]); } });
+    return [a, z];
+  }
+  function layout() {
+    const a = S(), was = a.y, hs = blocks.map(b => b.blank ? 0 : b.el.offsetHeight);
+    let y = 0;
+    blocks.forEach((b, i) => {
+      const [top, bottom] = inkSpan(b), up = Math.max(0, 20 - top);
+      b.h = b.blank ? Math.max(b.free ? 1600 : SHEET, bottom + (b.free ? 1000 : GROW)) : hs[i];
+      b.y0 = y;
+      b.y = y + up;
+      y = b.y1 = b.y + Math.max(b.h + (b.blank ? 40 : b.th ? ROOM_S : ROOM_T), bottom + GROW);
+      b.el.style.top = b.y + 'px';
+      if (b.blank) b.el.style.height = b.h + 'px';
+    });
+    // текущий блок остаётся на экране там же, раздвигаются соседние
+    if (was !== undefined) V.y -= (a.y - was) * V.z;
+    apply();
+  }
+  const blockAt = y => { const i = blocks.findIndex(b => y < b.y1); return i < 0 ? blocks.length - 1 : i; };
+
   // ---- окно на доску ----
+  const fitZ = () => Math.max(ZMIN, Math.min((vw - LEFT - 24) / W, 1.1));
   function resize() {
     const r = board.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (!r.width || !r.height) return;
     vw = r.width; vh = r.height;
     [cv, live].forEach(c => { c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); });
-    if (views[S().key]) apply(); else fit();
-  }
-  // задача целиком: между панелью слева и правым краем, под верхней и над нижней панелями
-  function fit() {
-    const h = S().blank ? 600 : Math.max(card.offsetHeight, 200), left = 132, top = 72;   // 132 — инструменты и их цвета
-    // длинный раздел теории не ужимаем до нечитаемого: показываем начало, дальше доску двигают
-    const z = Math.max(ZMIN, Math.min((vw - left - 24) / W, Math.max((vh - top - 70) / h, S().th ? 0.8 : 0), 1.3));
-    delete views[S().key];
-    V = { x: left, y: top, z };
+    if (fitted) {   // ширина окна сменилась (открыли решение) — подгоняем масштаб, верхняя строка остаётся на месте
+      const top = (TOPBAR - V.y) / V.z, z = fitZ();
+      V = { x: LEFT, y: TOPBAR - top * z, z };
+    }
     apply();
   }
-  const keepView = () => { views[S().key] = { ...V }; };
+  // начало блока — под верхними панелями
+  function goTo(i) {
+    V.y = TOPBAR - blocks[i].y * V.z;
+    setCur(i);
+    apply();
+  }
+  function fit() {
+    fitted = true;
+    V = { x: LEFT, y: 0, z: fitZ() };
+    goTo(cur);
+  }
+  // после прокрутки текущий — блок в верхней трети экрана
+  const follow = () => setCur(blockAt((vh * 0.35 - V.y) / V.z));
+  function scroll(dx, dy) {
+    if (dx) fitted = false;
+    V.x -= dx;
+    // за начало и конец столбца не уходим дальше, чем на часть экрана
+    const end = blocks[blocks.length - 1].y1 * V.z;
+    V.y = Math.max(Math.min(TOPBAR, vh * 0.7 - end), Math.min(TOPBAR, V.y - dy));
+    follow();
+    apply();
+  }
   function zoomAt(x, y, k) {
     const z = Math.max(ZMIN, Math.min(ZMAX, V.z * k));
     V = { x: x - (x - V.x) * z / V.z, y: y - (y - V.y) * z / V.z, z };
-    keepView(); apply();
+    fitted = false;
+    follow();
+    apply();
   }
   function apply() {
-    card.style.transform = `translate(${V.x}px,${V.y}px) scale(${V.z})`;
+    col.style.transform = `translate(${V.x}px,${V.y}px) scale(${V.z})`;
     // точки сетки: при сильном отдалении — реже
     let g = 40 * V.z;
     while (g < 18) g *= 2;
@@ -273,14 +344,14 @@
     paint();
     ui();
   }
-  // колесо мыши (крупные шаги) и щипок тачпада (ctrl) — масштаб к курсору, прокрутка тачпада — сдвиг
+  // колесо листает столбец (Shift — вбок), Ctrl + колесо и щипок тачпада — масштаб к курсору
   function wheel(e) {
     e.preventDefault();
     if (drag) return;
-    const [x, y] = scr(e);
-    const mouse = e.deltaMode === 1 || (!e.deltaX && Math.abs(e.deltaY) >= 80);
-    if (e.ctrlKey || mouse) zoomAt(x, y, Math.exp(-Math.max(-120, Math.min(120, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY)) * (mouse ? 0.0015 : 0.01)));
-    else { V.x -= e.deltaX; V.y -= e.deltaY; keepView(); apply(); }
+    const u = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? vh * 0.8 : 1, dx = e.deltaX * u, dy = e.deltaY * u;
+    if (e.ctrlKey) { const [x, y] = scr(e); zoomAt(x, y, Math.exp(-Math.max(-120, Math.min(120, dy)) * (Math.abs(dy) >= 80 ? 0.0015 : 0.01))); }
+    else if (e.shiftKey && !dx) scroll(dy, 0);
+    else scroll(dx, dy);
   }
 
   // ---- штрихи: {m, c, w, p: [x, y, нажим, …]}; m: pen, hl (маркер), line/arrow/rect/ell (две точки),
@@ -410,16 +481,26 @@
   function paint() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (L) { paintAll(); paintLive(); } }); }
   function paintAll() {
     begin(ctx, cv);
-    const view = [-V.x / V.z, -V.y / V.z, (vw - V.x) / V.z, (vh - V.y) / V.z];
-    const off = drag && drag.move;
-    ink().forEach(st => {
-      if (off && sel.has(st)) { ctx.save(); ctx.translate(drag.dx, drag.dy); drawStroke(ctx, st); ctx.restore(); }
-      else if (cross(boxOf(st), view)) drawStroke(ctx, st);
+    const x1 = -V.x / V.z, y1 = -V.y / V.z, x2 = (vw - V.x) / V.z, y2 = (vh - V.y) / V.z, off = drag && drag.move;
+    blocks.forEach(b => {
+      const list = inkOf(b);
+      if (!list.length) return;
+      const view = [x1, y1 - b.y, x2, y2 - b.y];
+      ctx.save();
+      ctx.translate(0, b.y);
+      list.forEach(st => {
+        if (off && sel.has(st)) { ctx.save(); ctx.translate(drag.dx, drag.dy); drawStroke(ctx, st); ctx.restore(); }
+        else if (cross(boxOf(st), view)) drawStroke(ctx, st);
+      });
+      ctx.restore();
     });
   }
+  // выделенные штрихи: [[блок, штрих], …] и их общая рамка на доске
+  const chosen = () => sel.size ? blocks.flatMap(b => inkOf(b).filter(st => sel.has(st)).map(st => [b, st])) : [];
+  const frameOf = list => union(list.map(([b, st]) => { const q = boxOf(st); return [q[0], q[1] + b.y, q[2], q[3] + b.y]; }));
   function paintLive() {
     begin(lctx, live);
-    if (drag && drag.st) drawStroke(lctx, drag.st);
+    if (drag && drag.st) { lctx.save(); lctx.translate(0, drag.b.y); drawStroke(lctx, drag.st); lctx.restore(); }
     lctx.strokeStyle = '#0066FF';
     lctx.lineWidth = 1.5 / V.z;
     if (drag && drag.frame) {
@@ -428,9 +509,9 @@
       lctx.fillRect(a, b, c - a, d - b);
       lctx.strokeRect(a, b, c - a, d - b);
     }
-    const chosen = ink().filter(st => sel.has(st));
-    if (chosen.length) {
-      const b = union(chosen.map(boxOf)), dx = drag && drag.move ? drag.dx : 0, dy = drag && drag.move ? drag.dy : 0, m = 5 / V.z;
+    const list = chosen();
+    if (list.length) {
+      const b = frameOf(list), dx = drag && drag.move ? drag.dx : 0, dy = drag && drag.move ? drag.dy : 0, m = 5 / V.z;
       lctx.setLineDash([6 / V.z, 4 / V.z]);
       lctx.strokeRect(b[0] + dx - m, b[1] + dy - m, b[2] - b[0] + 2 * m, b[3] - b[1] + 2 * m);
       lctx.setLineDash([]);
@@ -443,14 +524,16 @@
   const scr = e => { const r = board.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const world = e => { const [x, y] = scr(e); return [(x - V.x) / V.z, (y - V.y) / V.z]; };
   const r1 = v => Math.round(v * 10) / 10;
-  function pt(e) {
-    const [x, y] = world(e);
+  // точка штриха в координатах блока b
+  function pt(e, b) {
+    const w = world(e), x = w[0], y = w[1] - b.y;
     // у пера без нажима (драйвер без Windows Ink) pressure бывает 0 при касании — считаем средним
     return [r1(x), r1(y), Math.round((e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5) * 100) / 100];
   }
   function cancelDrag() {
-    if (drag && drag.erase && drag.before !== ink()) setInk(drag.before);
+    const d = drag;
     drag = null;
+    if (d && d.erased) { store.ink = d.before.ink; save(); }
   }
   function down(e) {
     e.preventDefault();
@@ -461,20 +544,22 @@
     }
     if (drag) return;
     try { live.setPointerCapture(e.pointerId); } catch (err) { /* указатель уже отпущен */ }
-    const id = e.pointerId, p = world(e);
+    const id = e.pointerId, p = world(e), i = blockAt(p[1]), b = blocks[i];
     if (tool === 'hand' || space || e.button === 1 || e.button === 2) drag = { id, pan: scr(e), v: { ...V } };
     // ластик: кнопка или обратный конец пера (buttons & 32)
-    else if (tool === 'er' || e.button === 5 || (e.buttons & 32)) { drag = { id, erase: p, before: ink() }; eraseTo(p); }
+    else if (tool === 'er' || e.button === 5 || (e.buttons & 32)) { drag = { id, erase: p, before: snapshot() }; eraseTo(p); }
     else if (tool === 'sel') {
-      const hit = [...ink()].reverse().find(st => hits(st, p, p, 6 / V.z));
-      const chosen = ink().filter(st => sel.has(st)), b = chosen.length && union(chosen.map(boxOf));
-      const inside = b && p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3];
+      let hit = null;
+      blocks.forEach(q => { const w = [p[0], p[1] - q.y]; inkOf(q).forEach(st => { if (hits(st, w, w, 6 / V.z)) hit = st; }); });
+      const list = chosen(), f = list.length && frameOf(list);
+      const inside = f && p[0] >= f[0] && p[0] <= f[2] && p[1] >= f[1] && p[1] <= f[3];
       if (!inside && !(hit && sel.has(hit))) { sel.clear(); if (hit) sel.add(hit); }
       drag = sel.size ? { id, move: p, dx: 0, dy: 0 } : { id, from: p, frame: [...p, ...p] };
       paint();
-    } else if (tool === 'shape') { const a = pt(e); a[2] = 0.5; drag = { id, st: { m: shape, c: color, w: SIZES[size], p: [...a, ...a] } }; }
+    } else if (tool === 'shape') { const a = pt(e, b); a[2] = 0.5; setCur(i); drag = { id, b, st: { m: shape, c: color, w: SIZES[size], p: [...a, ...a] } }; }
     else {
-      drag = { id, st: { m: tool, c: color, w: tool === 'hl' ? SIZES[size] * 4 + 8 : SIZES[size], p: pt(e) } };
+      setCur(i);
+      drag = { id, b, st: { m: tool, c: color, w: tool === 'hl' ? SIZES[size] * 4 + 8 : SIZES[size], p: pt(e, b) } };
       paintLive();
     }
     ui();
@@ -494,12 +579,12 @@
     if (!drag || e.pointerId !== drag.id) return;
     e.preventDefault();
     const p = world(e);
-    if (drag.pan) { const s = scr(e); V = { x: drag.v.x + s[0] - drag.pan[0], y: drag.v.y + s[1] - drag.pan[1], z: V.z }; keepView(); apply(); return; }
+    if (drag.pan) { const s = scr(e); V = { x: drag.v.x + s[0] - drag.pan[0], y: drag.v.y + s[1] - drag.pan[1], z: V.z }; fitted = false; follow(); apply(); return; }
     if (drag.erase) { eraseTo(p); return; }
     if (drag.move) { drag.dx = p[0] - drag.move[0]; drag.dy = p[1] - drag.move[1]; paint(); return; }
     if (drag.frame) { const f = drag.from; drag.frame = [Math.min(f[0], p[0]), Math.min(f[1], p[1]), Math.max(f[0], p[0]), Math.max(f[1], p[1])]; paint(); return; }
     if (SHAPES[drag.st.m]) {
-      let [x, y] = p;
+      let x = p[0], y = p[1] - drag.b.y;
       const [x0, y0] = drag.st.p;
       if (e.shiftKey) {   // Shift: ровные углы через 15°, квадрат, круг
         if (drag.st.m === 'line' || drag.st.m === 'arrow') { const d = Math.hypot(x - x0, y - y0), a = Math.round(Math.atan2(y - y0, x - x0) / (Math.PI / 12)) * Math.PI / 12; x = x0 + d * Math.cos(a); y = y0 + d * Math.sin(a); }
@@ -509,7 +594,7 @@
     } else {
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [], q = drag.st.p;
       (evs.length ? evs : [e]).forEach(ev => {
-        const a = pt(ev);
+        const a = pt(ev, drag.b);
         if (Math.hypot(a[0] - q[q.length - 3], a[1] - q[q.length - 2]) * V.z >= 1) q.push(...a);
       });
     }
@@ -523,89 +608,111 @@
     drag = null;
     if (d.st) {
       const p = d.st.p;
-      if (!SHAPES[d.st.m] || Math.hypot(p[3] - p[0], p[4] - p[1]) * V.z > 4) change([...ink(), d.st]);
+      if (!SHAPES[d.st.m] || Math.hypot(p[3] - p[0], p[4] - p[1]) * V.z > 4) change({ [d.b.key]: [...inkOf(d.b), d.st] });
     } else if (d.erase) {
-      // одно движение ластика — одна отмена
-      if (d.before !== ink()) { const k = S().key; (undo[k] = undo[k] || []).push(d.before); redo[k] = []; }
-    } else if (d.move && (d.dx || d.dy)) {
-      const next = new Set(), arr = ink().map(st => { if (!sel.has(st)) return st; const n = shifted(st, d.dx, d.dy); next.add(n); return n; });
-      sel = next;
-      change(arr);
-    } else if (d.frame) ink().forEach(st => { const b = boxOf(st), f = d.frame; if (st.m !== 'er' && b[0] >= f[0] && b[1] >= f[1] && b[2] <= f[2] && b[3] <= f[3]) sel.add(st); });
+      // одно движение ластика — одна отмена; столбец сдвигается, когда ластик подняли
+      if (d.erased) { remember(d.before); layout(); }
+    } else if (d.move && (d.dx || d.dy)) moveSel(d.dx, d.dy);
+    else if (d.frame) {
+      const f = d.frame;
+      blocks.forEach(b => inkOf(b).forEach(st => { const q = boxOf(st); if (st.m !== 'er' && q[0] >= f[0] && q[1] + b.y >= f[1] && q[2] <= f[2] && q[3] + b.y <= f[3]) sel.add(st); }));
+    }
     paint();
     ui();
   }
   // ластик убирает целиком каждую линию, которую задел
   function eraseTo(p) {
-    const from = drag.erase, left = ink().filter(st => !hits(st, from, p, 8 / V.z));
+    const from = drag.erase;
     drag.erase = p;
-    if (left.length !== ink().length) setInk(left);
+    blocks.forEach(b => {
+      const list = inkOf(b), left = list.filter(st => !hits(st, [from[0], from[1] - b.y], [p[0], p[1] - b.y], 8 / V.z));
+      if (left.length === list.length) return;
+      store.ink[b.key] = left;
+      drag.erased = true;
+      save();
+      paint();
+    });
+  }
+  // перенесённые записи принадлежат тому блоку, на который их положили
+  function moveSel(dx, dy) {
+    const list = chosen(), f = frameOf(list), to = blocks[blockAt((f[1] + f[3]) / 2 + dy)], patch = {}, next = new Set();
+    list.forEach(([b, st]) => {
+      const n = shifted(st, dx, dy + b.y - to.y), arr = patch[b.key] || (patch[b.key] = [...inkOf(b)]);
+      next.add(n);
+      if (b === to) { arr[arr.indexOf(st)] = n; return; }
+      arr.splice(arr.indexOf(st), 1);
+      (patch[to.key] = patch[to.key] || [...inkOf(to)]).push(n);
+    });
+    sel = next;
+    change(patch);
   }
   function deleteSel() {
     if (!sel.size) return;
-    const arr = ink().filter(st => !sel.has(st));
+    const patch = {};
+    chosen().forEach(([b]) => { patch[b.key] = inkOf(b).filter(st => !sel.has(st)); });
     sel.clear();
-    change(arr);
+    change(patch);
   }
 
-  // ---- ответ и решение ----
+  // ---- ответ и решение текущей задачи ----
+  let solOf = null;   // задача, решение которой открыто: при прокрутке панель не меняется
   function toggleAns() {
     const s = S(), el = root.querySelector('.cm-ans');
     if (!s.t) return;
     el.hidden = !el.hidden;
-    if (!el.hidden) el.innerHTML = `Ответ: <b>${window.taskRender.answerHtml(s.t)}</b>`;
+    if (!el.hidden) el.innerHTML = `Ответ к задаче ${taskNo(s.t)}: <b>${window.taskRender.answerHtml(s.t)}</b>`;
     ui();
   }
+  function closeSol() { solOf = null; root.querySelector('.cm-sol').hidden = true; ui(); }
   function toggleSol() {
-    const s = S(), box = root.querySelector('.cm-sol'), body = box.querySelector('.cm-sol-b');
-    if (!s.t) return;
-    box.hidden = !box.hidden;
+    const t = S().t, box = root.querySelector('.cm-sol'), body = box.querySelector('.cm-sol-b');
+    if (!t || t === solOf) { closeSol(); return; }
+    solOf = t;
+    box.hidden = false;
+    box.querySelector('b').textContent = `Решение задачи ${taskNo(t)}`;
     ui();
-    if (box.hidden) return;
+    body.scrollTop = 0;
     body.innerHTML = '<p class="status">Загружаю…</p>';
-    window.taskRender.loadSol([s.t]).then(() => {
-      if (!L || S() !== s || box.hidden) return;
+    window.taskRender.loadSol([t]).then(() => {
+      if (!L || solOf !== t) return;
       const T = window.taskRender;
-      body.innerHTML = (s.t.solution ? T.solutionHtml(s.t) : '<p>Решения в банке нет.</p>') +
-        `<p class="cm-sol-a">Ответ: <b>${T.answerHtml(s.t)}</b></p>`;
+      body.innerHTML = (t.solution ? T.solutionHtml(t) : '<p>Решения в банке нет.</p>') +
+        `<p class="cm-sol-a">Ответ: <b>${T.answerHtml(t)}</b></p>`;
     });
   }
 
-  // ---- листы ----
-  function go(i) {
-    if (i < 0 || i >= slides.length || i === cur || drag) return;
-    cur = i;
-    render();
-  }
-  // «Теория» / «Задачи»: на тот лист этой части, где были в прошлый раз
+  // ---- переходы и чистые листы ----
+  function go(i) { if (i >= 0 && i < blocks.length && !drag) goTo(i); }
+  // «Теория» / «Задачи»: туда в этой части, где были в прошлый раз
   function goPart(part) {
     if (S().part === part) return;
-    const i = slides.findIndex(s => s.key === lastIn[part]);
-    go(i >= 0 ? i : slides.findIndex(s => s.part === part));
+    const i = blocks.findIndex(b => b.key === lastIn[part]);
+    go(i >= 0 ? i : blocks.findIndex(b => b.part === part));
   }
   function addBlank() {
     if (drag) return;
-    const s = S(), after = s.blank ? s.after : s.id;
+    const s = S(), after = s.after || s.id;
+    remember(snapshot());
     store.blank[after] = (store.blank[after] || 0) + 1;
     save();
-    buildSlides();
-    cur = slides.findIndex(x => x.key === `b:${after}:${store.blank[after]}`);
-    render();
+    buildBlocks();
+    layout();
+    goTo(blocks.findIndex(b => b.key === `b:${after}:${store.blank[after]}`));
   }
-  function removeBlank(b) {
+  function removeBlank(btn) {
     const s = S();
-    if (!s.blank || (ink().length && !armed(b, 'Нажмите ещё раз, чтобы удалить лист вместе с записями.'))) return;
+    if (!s.after || (inkOf(s).length && !armed(btn, 'Нажмите ещё раз, чтобы удалить лист вместе с записями. Вернуть можно через Ctrl+Z.'))) return;
     const n = store.blank[s.after], k = i => `b:${s.after}:${i}`;
-    // листы после удалённого сдвигаются на его место вместе с записями, видом и историей отмены
-    [store.ink, views, undo, redo].forEach(o => {
-      for (let i = s.i; i < n; i++) { if (o[k(i + 1)]) o[k(i)] = o[k(i + 1)]; else delete o[k(i)]; }
-      delete o[k(n)];
-    });
+    remember(snapshot());
+    // листы после удалённого сдвигаются на его место вместе с записями
+    for (let i = s.i; i < n; i++) store.ink[k(i)] = store.ink[k(i + 1)] || [];
+    delete store.ink[k(n)];
     store.blank[s.after] = n - 1;
     save();
-    buildSlides();
+    buildBlocks();
     cur = Math.max(0, cur - 1);
-    render();
+    layout();
+    goTo(cur);
   }
   // удаление с подтверждением вторым нажатием (окна подтверждения не используем)
   let armedAt = 0, armedBtn = null;
@@ -619,7 +726,7 @@
   }
 
   // ---- PDF в оформлении листа подборки (print.css): A4, CMU Serif, колонтитул, номера задач в рамке, ответы в конце ----
-  // Листы доски идут друг за другом, записи — поверх задачи. Карточка на доске свёрстана тем же шрифтом и той же
+  // Блоки столбца идут друг за другом, записи — поверх задачи; длинный блок переходит на следующую страницу между строк. Карточка на доске свёрстана тем же шрифтом и той же
   // ширины, что в PDF, иначе строки переносились бы по-другому и записи съехали бы. Страница рисуется как картинка:
   // карточка — через SVG foreignObject (стили, шрифты и рисунки вложены внутрь); из JPEG собирается простой PDF.
   const PW = 595, PH = 842, MX = 51, MB = 51;   // A4 и поля, пункты
@@ -671,16 +778,33 @@
     await img.decode();
     return { img, h };
   }
-  // блок листа: {img, h — карточка (если есть), box — что показать в координатах доски, strokes}
-  async function slideBlock(s, css, holder) {
+  // занятые полосы карточки по вертикали [[верх, низ], …]: между ними страницу можно разорвать
+  function solids(el) {
+    const y0 = el.getBoundingClientRect().top, out = [];
+    const walk = node => node.childNodes.forEach(n => {
+      if (n.nodeType === 1) {
+        const r = n.getBoundingClientRect();
+        if (r.height > 500 && n.children.length && !n.matches('svg, .katex')) walk(n); else if (r.height) out.push([r.top - y0, r.bottom - y0]);
+      } else if (n.nodeType === 3 && n.data.trim()) {
+        const g = document.createRange();
+        g.selectNodeContents(n);
+        [...g.getClientRects()].forEach(r => out.push([r.top - y0, r.bottom - y0]));
+      }
+    });
+    walk(el);
+    return out;
+  }
+  // блок для PDF: {img, h — карточка (если есть), box — что показать в координатах блока, strokes, solid}
+  async function pdfBlock(s, css, holder) {
     const strokes = (store.ink[s.key] || []).filter(st => st.p.length), boxesOf = strokes.filter(st => st.m !== 'er').map(boxOf);
-    if (s.blank) return { strokes, box: union(boxesOf) };
+    const inkY = boxesOf.map(b => [b[1], b[3]]);
+    if (s.blank) return { strokes, box: union(boxesOf), solid: inkY };
     const el = document.createElement('div');
     el.className = 'cm-card cm-page cond';
     holder.replaceChildren(el);
     await fillCard(el, s);
-    const c = await shot(el, css);
-    return { ...c, strokes, box: union([[CROP[0], CROP[1], CROP[2], c.h - 16], ...boxesOf]) };
+    const solid = [...solids(el), ...inkY], c = await shot(el, css);
+    return { ...c, solid, strokes, box: union([[CROP[0], CROP[1], CROP[2], c.h - 16], ...boxesOf]) };
   }
   async function answersBlock(css, holder) {
     const el = document.createElement('div');
@@ -688,8 +812,8 @@
     el.innerHTML = `<h2>Ответы</h2><table><tbody>${tasks.map((t, i) =>
       `<tr><td><b>${i + 1}</b></td><td>${window.taskRender.answerHtml(t)}</td><td class="cm-id">${esc(t.id)}</td></tr>`).join('')}</tbody></table>`;
     holder.replaceChildren(el);
-    const c = await shot(el, css);
-    return { ...c, strokes: [], box: [CROP[0], CROP[1], CROP[2], c.h - 16], newPage: true };
+    const solid = solids(el), c = await shot(el, css);
+    return { ...c, solid, strokes: [], box: [CROP[0], CROP[1], CROP[2], c.h - 16], newPage: true };
   }
   // раскладка блоков по страницам; готовая страница — {data, w, h}
   function pdfPages(exam, title) {
@@ -724,23 +848,51 @@
       return lines;
     }, []).forEach(l => { y += 14; text(l, PW / 2, y, '700 15px "CMU Serif"', 'center'); y += 5; });
     y += 14;
+    // часть блока от y1 до y2 (координаты блока) — с текущего места страницы
+    const draw = (b, x1, y1, y2, f) => {
+      const tx = MX - x1 * f, ty = y - y1 * f, h = (y2 - y1) * f;
+      g.save();
+      g.beginPath();
+      g.rect(0, y, PW, h);
+      g.clip();
+      if (b.img) {
+        const sy = CROP[1], sh = b.h - sy;
+        g.drawImage(b.img, 0, sy * b.img.height / b.h, b.img.width, sh * b.img.height / b.h, tx, ty + sy * f, W * f, sh * f);
+      }
+      const over = document.createElement('canvas'), o = over.getContext('2d');
+      over.width = page.width; over.height = page.height;
+      o.setTransform(K * f, 0, 0, K * f, K * tx, K * ty);
+      b.strokes.forEach(st => drawStroke(o, st));
+      g.drawImage(over, 0, 0, PW, PH);
+      g.restore();
+      y += h;
+      used = true;
+    };
+    // последний просвет между занятыми полосами, где можно разорвать блок: [конец страницы, начало следующей]
+    const cut = (solid, min, max) => {
+      let end = -Infinity, best = null;
+      [...solid].sort((a, b) => a[0] - b[0]).forEach(([a, b]) => {
+        if (end > -Infinity && a > end + 1 && end >= min && end + 1 <= max) best = [Math.min(a, max, end + 6), Math.max(end + 1, a - 6)];
+        end = Math.max(end, b);
+      });
+      return best;
+    };
     return {
       async add(b) {
-        const [x1, y1, x2, y2] = b.box, fw = Math.min(PT, (PW - 2 * MX) / (x2 - x1));
-        const full = PH - MB - TOP;
-        if (used && (b.newPage || y + Math.min((y2 - y1) * fw, full) > PH - MB)) { await flush(); start(); }
-        const f = Math.min(fw, (PH - MB - y) / (y2 - y1)), tx = MX - x1 * f, ty = y - y1 * f;
-        if (b.img) {
-          const sy = CROP[1], sh = b.h - sy;
-          g.drawImage(b.img, 0, sy * b.img.height / b.h, b.img.width, sh * b.img.height / b.h, tx, ty + sy * f, W * f, sh * f);
+        const [x1, y1, x2, y2] = b.box, f = Math.min(PT, (PW - 2 * MX) / (x2 - x1)), bottom = PH - MB, next = async () => { await flush(); start(); };
+        if (used && b.newPage) await next();
+        for (let from = y1; ;) {
+          const left = (y2 - from) * f;
+          if (left <= bottom - y) { draw(b, x1, from, y2, f); break; }
+          // помещается на чистую страницу или на этой осталось мало места — с новой страницы
+          if (used && (left <= bottom - TOP || bottom - y < 160)) { await next(); continue; }
+          const max = from + (bottom - y) / f, c = cut(b.solid, from + (max - from) * 0.3, max);
+          if (!c && used) { await next(); continue; }
+          draw(b, x1, from, c ? c[0] : max, f);
+          from = c ? c[1] : max;
+          await next();
         }
-        const over = document.createElement('canvas'), o = over.getContext('2d');
-        over.width = page.width; over.height = page.height;
-        o.setTransform(K * f, 0, 0, K * f, K * tx, K * ty);
-        b.strokes.forEach(st => drawStroke(o, st));
-        g.drawImage(over, 0, 0, PW, PH);
-        y += (y2 - y1) * f + 17;
-        used = true;
+        y += 17;
       },
       async end() { await flush(); return pages; },
     };
@@ -766,26 +918,28 @@
   let pdfBusy = false;
   async function pdf() {
     if (pdfBusy) return;
-    pdfBusy = true;
     // задачи берём все, разделы теории и чистые листы — только с записями
-    const lesson = L, list = slides.filter(s => s.t || (store.ink[s.key] || []).some(st => st.m !== 'er'));
+    const lesson = L, list = blocks.filter(b => b.t || hasInk(b)), d = new Date(), z = n => String(n).padStart(2, '0');
+    const date = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`, name = lesson.board ? lesson.title : `Урок ${lesson.topic}`;
+    if (!list.length) { flash('На доске пока нет записей.'); return; }
+    pdfBusy = true;
     const holder = document.createElement('div');
     holder.className = 'cm-holder';
     root.appendChild(holder);
     try {
       flash('Готовлю PDF…', true);
       await Promise.all(['', 'italic ', '700 '].map(f => document.fonts.load(f + '10px "CMU Serif"', 'Ая1')));
-      const css = await cssText(), out = pdfPages(lesson.exam || 'ЕГЭ', `Урок ${lesson.topic}. ${lesson.title}`);
+      const css = await cssText(), out = pdfPages(lesson.exam || 'ЕГЭ', lesson.board ? lesson.title : `Урок ${lesson.topic}. ${lesson.title}`);
       for (const [i, s] of list.entries()) {
         if (L !== lesson) return;
         flash(`Готовлю PDF: ${i + 1} из ${list.length}…`, true);
-        await out.add(await slideBlock(s, css, holder));
+        await out.add(await pdfBlock(s, css, holder));
       }
       if (tasks.length) await out.add(await answersBlock(css, holder));
       const pages = await out.end();
-      const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0');
+      const a = document.createElement('a');
       a.href = URL.createObjectURL(makePdf(pages));
-      a.download = `Урок ${lesson.topic} ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.pdf`;
+      a.download = `${name.replace(/[\\/:*?"<>|]+/g, '-')} ${date}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -802,7 +956,7 @@
 
   // ---- кнопки и клавиши ----
   function ui() {
-    const s = S(), k = s.key, on = (q, f) => root.querySelectorAll(q).forEach(b => b.setAttribute('aria-pressed', String(!!f(b.dataset)))), c = n => root.querySelectorAll(`[data-c=${n}]`);
+    const s = S(), on = (q, f) => root.querySelectorAll(q).forEach(b => b.setAttribute('aria-pressed', String(!!f(b.dataset)))), c = n => root.querySelectorAll(`[data-c=${n}]`);
     on('[data-tool]', d => d.tool === tool);
     on('[data-shape]', d => d.shape === shape);
     on('[data-color]', d => d.color === color);
@@ -811,15 +965,18 @@
     root.querySelector('.cm-parts').hidden = !theory.length || !tasks.length;
     root.querySelector('.cm-opt').hidden = !['pen', 'hl', 'shape'].includes(tool);
     root.querySelector('.cm-o-sh').hidden = tool !== 'shape';
-    c('undo')[0].disabled = !(undo[k] || []).length;
-    c('redo')[0].disabled = !(redo[k] || []).length;
-    c('clear')[0].disabled = !ink().length;
+    c('undo')[0].disabled = !past.length;
+    c('redo')[0].disabled = !future.length;
+    c('clear')[0].disabled = !inkOf(s).length;
     c('prev')[0].disabled = cur === 0;
-    c('next')[0].disabled = cur === slides.length - 1;
-    c('unblank')[0].hidden = !s.blank;
+    c('next')[0].disabled = cur === blocks.length - 1;
+    c('unblank')[0].hidden = !s.after;
+    root.querySelector('.cm-cnt').textContent = counter();
+    blocks.forEach((b, i) => b.el.classList.toggle('cur', i === cur && blocks.length > 1));
     const sol = !root.querySelector('.cm-sol').hidden, right = root.querySelector('.cm-right');
-    right.querySelector('[data-c=ans]').disabled = right.querySelector('[data-c=sol]').disabled = !s.t;
-    right.querySelector('[data-c=sol]').setAttribute('aria-pressed', String(sol));
+    right.querySelector('[data-c=ans]').disabled = !s.t;
+    right.querySelector('[data-c=sol]').disabled = !s.t && !sol;
+    right.querySelector('[data-c=sol]').setAttribute('aria-pressed', String(sol && (!s.t || s.t === solOf)));
     right.querySelector('[data-c=ans]').setAttribute('aria-pressed', String(!root.querySelector('.cm-ans').hidden));
     root.classList.toggle('with-sol', sol);
   }
@@ -844,9 +1001,9 @@
     else if (d.color) setColor(d.color);
     else if (d.size) { size = +d.size; ui(); }
     else ({
-      close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(undo, redo), redo: () => step(redo, undo), full: fullscreen, pdf, ref, fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
-      clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть всё на листе. Вернуть можно через Ctrl+Z.')) { sel.clear(); change([]); } },
+      close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: [] }); } },
     }[d.c] || (() => {}))();
   }
   function onKey(e) {
@@ -854,12 +1011,13 @@
     if (e.target.closest && e.target.closest('input, textarea, select')) return;
     const k = e.key, ctrl = e.ctrlKey || e.metaKey;
     if (drag) { if (k === 'Escape') { cancelDrag(); paint(); } return; }
-    if (ctrl && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? step(redo, undo) : step(undo, redo); return; }
-    if (ctrl && e.code === 'KeyY') { e.preventDefault(); step(redo, undo); return; }
+    if (ctrl && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? step(future, past) : step(past, future); return; }
+    if (ctrl && e.code === 'KeyY') { e.preventDefault(); step(future, past); return; }
     if (ctrl || e.altKey) return;
     if (e.code === 'Space') { e.preventDefault(); space = true; return; }
     const map = {
-      ArrowRight: () => go(cur + 1), ArrowLeft: () => go(cur - 1), PageDown: () => go(cur + 1), PageUp: () => go(cur - 1),
+      ArrowRight: () => go(cur + 1), ArrowLeft: () => go(cur - 1), ArrowDown: () => scroll(0, 120), ArrowUp: () => scroll(0, -120),
+      PageDown: () => scroll(0, vh * 0.8), PageUp: () => scroll(0, -vh * 0.8), Home: () => go(0), End: () => go(blocks.length - 1),
       Escape: () => { if (sel.size) { sel.clear(); paint(); } else if (!document.fullscreenElement) close(); },
       Delete: deleteSel, Backspace: deleteSel,
       '+': () => zoomBy(1.2), '=': () => zoomBy(1.2), '-': () => zoomBy(1 / 1.2), 0: fit,
@@ -872,25 +1030,41 @@
   }
 
   // справочные данные экзамена урока (web/ref.js) — окном поверх доски, в том числе на весь экран
-  function ref() { if (window.refSheet) window.refSheet.open(/^oge-/.test(L.id) ? 'ОГЭ' : 'ЕГЭ', root); }
+  function ref() { if (window.refSheet) window.refSheet.open(L.exam === 'ОГЭ' ? 'ОГЭ' : 'ЕГЭ', root); }
 
   // ---- открыть / закрыть ----
+  // lesson — урок {id, topic, title, exam} или доска без урока {id, title, exam, board: true, rename, back — адрес после закрытия};
   // sections — разделы конспекта [{title, html}]
   function open(lesson, list, sections) {
-    if (!list.length && !(sections || []).length) return;
     if (L) saveNow();
+    if (!root) build();
     L = lesson;
     tasks = list;
     theory = sections || [];
     lastIn = {};
-    views = {}; undo = {}; redo = {};
+    past = []; future = []; blocks = [];
+    sel.clear();
+    drag = null;
+    solOf = null;
+    cardSize.disconnect();
+    els = new Map();
     loadStore();
-    buildSlides();
     cur = 0;
-    if (!root) build();
     root.hidden = false;
     document.documentElement.classList.add('cm-open');
-    render();
+    const ttl = root.querySelector('.cm-ttl'), name = root.querySelector('.cm-name');
+    ttl.hidden = !!L.board;
+    name.hidden = !L.board;
+    if (L.board) name.value = L.title; else ttl.textContent = `${L.topic}. ${L.title}`;
+    root.querySelector('.cm-ans').hidden = root.querySelector('.cm-sol').hidden = true;
+    root.classList.remove('with-sol');
+    live.classList.remove('pass');
+    fitted = true;
+    V = { x: LEFT, y: TOPBAR, z: 1 };
+    buildBlocks();
+    layout();
+    resize();
+    goTo(0);
     // учитель открыл режим в браузере (не в Телеграме) — кнопка «Режим занятия» будет видна в его уроках
     try { localStorage.setItem('cmTeacher', '1'); } catch (e) { /* без хранилища — только по ссылке */ }
   }
@@ -903,9 +1077,12 @@
     drag = null;
     touches.clear();
     document.documentElement.classList.remove('cm-open');
-    const id = L.id;
+    const back = L.board ? L.back : '#lesson=' + L.id;
     L = null;
-    if (/^#class=/.test(location.hash)) location.hash = '#lesson=' + id;
+    cardSize.disconnect();
+    els = new Map();
+    col.replaceChildren();
+    if (/^#(class|board)=/.test(location.hash)) location.hash = back;
   }
 
   window.classMode = { open, close, isOpen: () => !!(root && !root.hidden) };

@@ -133,6 +133,11 @@ select { font: inherit; font-size: 15px; padding: 7px 8px; border: 1px solid var
 .pickbar { position: sticky; bottom: 0; background: var(--dark); color: #fff; padding: 10px 0; z-index: 5; }
 .pickbar .wrap { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .pickbar .link { color: #BFD6FF; }
+.boards { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.bd-top, .bd-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bd-row { padding: 6px 0; }
+.bd-top + .bd-row { margin-top: 6px; }
+.bd-del { margin-left: auto; }
 
 .profile { background: var(--card); border: 2px solid var(--blue); border-radius: 12px; padding: 14px; margin: 16px 0 0; }
 .profile h2 { font: 600 20px/1.2 Oswald, sans-serif; margin: 0 0 4px; }
@@ -688,11 +693,14 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm [hidden], .cm[hidden] { display: none !important; }
 .cm-board { position: absolute; inset: 0; overflow: hidden; background: #F2F3F6 radial-gradient(circle, #C9CDD8 1.2px, transparent 1.6px); }
 .cm.with-sol .cm-board { right: min(40vw, 680px); }
-.cm-card { position: absolute; left: 0; top: 0; width: 1100px; box-sizing: border-box; transform-origin: 0 0; background: #fff; border-radius: 10px; box-shadow: 0 1px 6px #1b1f3b1f; }
+.cm-stack { position: absolute; left: 0; top: 0; width: 1100px; transform-origin: 0 0; }
+.cm-card { position: absolute; left: 0; top: 0; width: 1100px; box-sizing: border-box; background: #fff; border-radius: 10px; box-shadow: 0 1px 6px #1b1f3b1f; }
 /* карточка задачи — как задача на листе подборки (print.css); тот же вид уходит в PDF занятия */
 @font-face { font-family: "CMU Serif"; font-weight: 400; font-style: normal; src: url(fonts/cmu-serif-500-roman.woff2) format("woff2"); }
 @font-face { font-family: "CMU Serif"; font-weight: 400; font-style: italic; src: url(fonts/cmu-serif-500-italic.woff2) format("woff2"); }
 @font-face { font-family: "CMU Serif"; font-weight: 700; font-style: normal; src: url(fonts/cmu-serif-700-roman.woff2) format("woff2"); }
+.cm-card.cur { box-shadow: 0 0 0 2px #0066FF66, 0 1px 6px #1b1f3b1f; }
+.cm-card.cm-free { background: none; box-shadow: none; }
 .cm-page { padding: 28px 40px 24px 104px; font: 400 24px/1.35 "CMU Serif", "Times New Roman", serif; color: #000; text-align: justify; }
 .cm-num { position: absolute; left: 41px; top: 28px; min-width: 42px; height: 38px; box-sizing: border-box; padding: 0 4px; border: 1.7px solid #000; font-weight: 700; text-align: center; line-height: 34px; }
 .cm-page .figs { justify-content: center; margin: 12px 0; }
@@ -723,6 +731,8 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm-top, .cm-right, .cm-ans, .cm-left, .cm-opt, .cm-pages, .cm-zoom { position: absolute; z-index: 2; }
 .cm-top { left: 12px; top: 12px; max-width: calc(100vw - 380px); }
 .cm-ttl { font-weight: 700; font-size: 16px; padding: 0 10px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cm-name { width: 230px; min-width: 0; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: none; font: 700 16px/1.2 "PT Sans", sans-serif; color: #1B1F3B; }
+.cm-name:hover, .cm-name:focus { border-color: #C9CDD8; }
 .cm-right { right: 12px; top: 12px; }
 .cm-ans { right: 12px; top: 68px; padding: 10px 16px; font-size: 20px; gap: 8px; }
 .cm-left { left: 12px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 10px; }
