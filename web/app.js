@@ -79,6 +79,7 @@
   function writeHash(st) {
     // адрес вкладки «Уроки» (#lessons, #lesson=<тема>) ведёт lesson.js
     if (tab !== 'bank' || (view && view.link)) return;   // #id=… не перетираем
+    if (/^#board/.test(location.hash)) return;           // доска учителя (lesson.js)
     const p = new URLSearchParams();
     Object.entries(st).forEach(([k, v]) => { if (v) p.set(k, v); });
     const h = p.toString();
