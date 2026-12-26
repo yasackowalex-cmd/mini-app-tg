@@ -41,10 +41,17 @@
     "kim": 16,
     "date": "2026-12-24 15:15",
     "tg_message_id": 691
+   },
+   {
+    "id": "fipi_7823C1",
+    "section": "Механика",
+    "kim": 26,
+    "date": "2026-12-26 15:15",
+    "tg_message_id": 693
    }
   ],
   "skipped": {},
-  "last_section": "Квантовая физика",
-  "last_slot": "2026-12-24"
+  "last_section": "Механика",
+  "last_slot": "2026-12-26"
  }
 }
