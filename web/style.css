@@ -704,6 +704,14 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm.with-sol .cm-board { right: min(40vw, 680px); }
 .cm-stack { position: absolute; left: 0; top: 0; width: 1100px; transform-origin: 0 0; }
 .cm-card { position: absolute; left: 0; top: 0; width: 1100px; box-sizing: border-box; background: #fff; border-radius: 10px; box-shadow: 0 1px 6px #1b1f3b1f; }
+/* карточка у всех участников общей доски должна быть свёрстана одинаково, иначе записи не попадут на свои места:
+   geometricPrecision — ширина букв без округления (Windows округляет, телефоны нет, и строки переносились по-разному);
+   text-size-adjust — без увеличения текста по настройкам телефона; правила для узких экранов на доске не действуют */
+.cm-card { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.cm-card, .cm-card .katex { text-rendering: geometricPrecision; }
+.cm-card .an-ctl { grid-template-columns: 1fr 1fr; }
+.cm-card .cond table.wide, .cm-card table.wide { font-size: 11px; }
+.cm-card .cond table.wide td, .cm-card table.wide td { padding: 3px 2px; }
 /* карточка задачи — как задача на листе подборки (print.css); тот же вид уходит в PDF занятия */
 @font-face { font-family: "CMU Serif"; font-weight: 400; font-style: normal; src: url(fonts/cmu-serif-500-roman.woff2) format("woff2"); }
 @font-face { font-family: "CMU Serif"; font-weight: 400; font-style: italic; src: url(fonts/cmu-serif-500-italic.woff2) format("woff2"); }
