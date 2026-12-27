@@ -25,6 +25,7 @@
     let timer = 0, busy = false, fails = 0;
     let ws = null, joined = false, ref = 0, keyNo = 0, wsFails = 0, beat = 0, wsTimer = 0;
     let at = null, atSent = '', atTimer = 0;
+    let quiet = false;                            // есть изменения, которые не удалось переслать напрямую
     const peers = new Map();
 
     // ---- сервер ----
@@ -67,6 +68,7 @@
       if (rows.length || first) o.onOps(rows, first);
       o.onState(true);
       if (first) { first = false; open(); }
+      if (quiet && joined && !pending.size) { quiet = false; cast('poke', {}); }   // пусть возьмут их с сервера
       if (pending.size || meta) plan(300); else idle();
     }
 
@@ -89,6 +91,7 @@
           atSent = '';
           hello();
           sendAt();
+          if (o.key) cast('meta', {});   // пока доска была закрыта, на неё могли добавить задачи
           sync();   // пока соединялись, кто-то мог написать
         } else if (m.event === 'broadcast' && m.payload) got(m.payload.event, m.payload.payload || {});
         else if (m.event === 'phx_error' || m.event === 'phx_close') w.close();
@@ -133,6 +136,7 @@
     // ---- для доски ----
     function push(ops) {
       ops.forEach(op => { pending.delete(op.i); pending.set(op.i, op); });
+      if (!joined) quiet = true;
       let part = [], size = 0;
       const flush = () => { if (part.length) cast('ops', { ops: part }); part = []; size = 0; };
       if (ops.length > 300) cast('poke', {});   // много сразу (доску только что открыли ученикам) — пусть возьмут с сервера

@@ -134,6 +134,15 @@ select { font: inherit; font-size: 15px; padding: 7px 8px; border: 1px solid var
 .pickbar .wrap { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .pickbar .link { color: #BFD6FF; }
 .boards { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.bd-new { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.bd-new input { flex: 1 1 180px; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--card); color: inherit; }
+.boards .bd-row + .bd-top { margin-top: 12px; }
+.bd-ask { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 16px; background: #1b1f3b99; overflow: auto; }
+.bd-box { width: min(460px, 100%); box-sizing: border-box; padding: 20px; background: var(--card); border-radius: 14px; }
+.bd-box h2 { margin: 0 0 4px; }
+.bd-who { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; margin: 0 0 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bd-who:hover { border-color: var(--blue); }
+.bd-msg:empty { display: none; }
 .bd-top, .bd-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .bd-row { padding: 6px 0; }
 .bd-top + .bd-row { margin-top: 6px; }
@@ -752,6 +761,11 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm.with-sol .cm-right, .cm.with-sol .cm-ans, .cm.with-sol .cm-zoom { right: calc(min(40vw, 680px) + 12px); }
 .cm.with-sol .cm-pages { left: calc((100vw - min(40vw, 680px)) / 2); }
 .cm.with-sol .cm-top { max-width: calc(60vw - 380px); }
+.cm-toc { position: absolute; z-index: 5; left: 50%; bottom: 68px; transform: translateX(-50%); max-height: 60vh; max-width: calc(100vw - 24px); overflow: auto; flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.cm-toc .cm-b { justify-content: flex-start; flex: none; }
+.cm-toc .cm-toc-lesson { font-weight: 400; padding-left: 28px; }
+.cm-h { margin: 0; font: 700 34px/1.25 "CMU Serif", serif; text-align: center; color: #000; }
+.cm-h-day { font-size: 40px; color: #0052CC; }
 .cm-cnt { min-width: 4em; text-align: center; font-size: 15px; font-weight: 700; }
 .cm-b { width: 40px; height: 40px; padding: 0; border: 0; border-radius: 8px; background: none; color: #1B1F3B; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .cm-b:hover { background: #EEF1F8; }

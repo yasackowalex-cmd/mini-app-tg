@@ -47,29 +47,62 @@
   let L = null, tasks = [], theory = [], lastIn = {}, blocks = [], cur = 0, store = null;
   let tool = 'pen', shape = 'arrow', color = COLORS[0], size = 1;
   let root, board, col, cv, live, cursor, ctx, lctx, V = { x: 0, y: 0, z: 1 }, vw = 0, vh = 0;
+  let nums = new Map(), openNo = 0;
   let net = null;   // общая доска, см. «общая доска» ниже
   let past = [], future = [], sel = new Set(), fitted = true, els = new Map(), cardSize;
 
   // ---- хранилище: вставленные чистые листы и записи по блокам ----
-  const key = () => 'cm:' + L.id;
-  function loadStore() {
-    try { store = JSON.parse(localStorage.getItem(key())) || {}; } catch (e) { store = {}; }
-    store.blank = store.blank || {};     // id задачи или раздела теории → число чистых листов после неё
-    store.ink = store.ink || {};         // ключ блока → [штрих]
+  // Записи лежат в IndexedDB этого браузера: доска ученика копится месяцами, а в localStorage всего около 5 МБ.
+  // Записи прежних версий (localStorage) переезжают при первом сохранении. Нет IndexedDB — пишем в localStorage.
+  let dbP = null;
+  const db = () => dbP || (dbP = new Promise((ok, no) => {
+    const r = indexedDB.open('cm', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('ink');
+    r.onsuccess = () => ok(r.result);
+    r.onerror = r.onblocked = () => no(r.error);
+  }));
+  const idb = (mode, f) => db().then(d => new Promise((ok, no) => {
+    const t = d.transaction('ink', mode), r = f(t.objectStore('ink'));
+    t.oncomplete = () => ok(r.result);
+    t.onerror = t.onabort = () => no(t.error);
+  }));
+  const key = id => 'cm:' + id;
+  async function readStore(id) {
+    let s = null;
+    // копия в localStorage бывает, только если она свежее: после удачного сохранения в IndexedDB её убираем
+    try { s = JSON.parse(localStorage.getItem(key(id))); } catch (e) { /* ниже — IndexedDB */ }
+    if (!s) try { s = await idb('readonly', o => o.get(key(id))); } catch (e) { /* записей нет */ }
+    s = s || {};
+    return { blank: s.blank || {},     // id задачи или раздела теории → число чистых листов после неё
+      ink: s.ink || {} };              // ключ блока → [штрих]
+  }
+  let writeNo = 0;
+  function writeStore(id, s, leaving) {
+    const no = ++writeNo;
+    // страницу закрывают: IndexedDB может не успеть, а localStorage пишет сразу
+    if (leaving) try { localStorage.setItem(key(id), JSON.stringify(s)); } catch (e) { /* не поместилось — надежда на IndexedDB */ }
+    idb('readwrite', o => o.put(s, key(id))).then(() => { if (no === writeNo) try { localStorage.removeItem(key(id)); } catch (e) { /* и не было */ } }, () => {
+      try { localStorage.setItem(key(id), JSON.stringify(s)); }
+      catch (e) { flash('Не хватает места в браузере: последние записи не сохранились. Скачайте PDF и удалите старые доски.'); }
+    });
+  }
+  // удалить записи доски (lesson.js, список досок)
+  function forget(id) {
+    try { localStorage.removeItem(key(id)); } catch (e) { /* без хранилища записей и нет */ }
+    return idb('readwrite', o => o.delete(key(id))).catch(() => {});
   }
   let saveTimer = 0;
-  function saveNow() {
+  function saveNow(leaving) {
     clearTimeout(saveTimer);
     saveTimer = 0;
     if (!L || student()) return;   // записи общей доски у ученика хранит только сервер
     Object.keys(store.ink).forEach(k => { if (!store.ink[k].length) delete store.ink[k]; });
-    try { localStorage.setItem(key(), JSON.stringify(store)); }
-    catch (e) { flash('Не хватает места в браузере: последние записи не сохранились. Скачайте PDF и очистите старые листы.'); }
+    writeStore(L.id, store, leaving === true);
   }
-  function save() { publish(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
+  function save() { publish(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 500); }
 
   // ---- общая доска ----
-  // net — {id, key (у учителя), by, known: код линии → {k, st} (что уже отправлено или получено), blank, conn, follow, at, late}.
+  // net — {id, key (у учителя), by, known: код линии → {k, st} (что уже отправлено или получено), sent — отправленный состав доски, conn, follow, at, late}.
   // Линии неизменяемы, поэтому своё изменение находим сравнением записей с known; у линии код i и автор b.
   const student = () => !!(net && !net.key);
   // ученик стирает и двигает только свои записи
@@ -88,10 +121,10 @@
     }));
     for (const [i, was] of net.known) if (!seen.has(i)) { net.known.delete(i); ops.push({ i, k: was.k, b: was.st.b, d: null }); }
     if (ops.length) net.conn.push(ops);
-    const blank = JSON.stringify(store.blank);
-    if (net.key && blank !== net.blank) { net.blank = blank; net.conn.setMeta(netMeta()); }
+    const now = JSON.stringify(netMeta());
+    if (net.key && now !== net.sent) { net.sent = now; net.conn.setMeta(netMeta()); }
   }
-  const netMeta = () => ({ lesson: L.board ? null : L.id, ids: L.board ? tasks.map(t => t.id) : [], exam: L.exam, blank: store.blank });
+  const netMeta = () => ({ lesson: L.board ? null : L.id, ids: L.board ? L.ids : [], exam: L.exam, blank: store.blank });
   // линию прислал другой браузер: рисуем, только если в ней всё на месте
   const good = d => d && (SHAPES[d.m] || ['pen', 'hl', 'er'].includes(d.m)) && d.w > 0 && d.w <= 100 && (d.m === 'er' || /^#[0-9a-f]{6}$/i.test(d.c))
     && Array.isArray(d.p) && d.p.length >= 3 && d.p.length % 3 === 0 && d.p.every(Number.isFinite);
@@ -140,6 +173,7 @@
     }
     if (first) { net.ready = true; publish(); }
     if (!map.size) return;
+    if (store.ink.free && !blocks.some(b => b.free) && !drag) buildBlocks();
     // во время рисования столбец не двигаем
     if (drag) { net.late = true; paint(); } else layout();
   }
@@ -174,7 +208,7 @@
   const loose = () => { if (student() && net.follow) { net.follow = false; ui(); } };
   function toggleFollow() { net.follow = !net.follow; if (net.follow) goAt(); ui(); }
   function join(o) {
-    net = { id: o.id, key: o.key || null, by: o.key ? 't' : o.by, known: new Map(), blank: '', follow: true, at: null, ready: false, peers: 0, ok: true };
+    net = { id: o.id, key: o.key || null, by: o.key ? 't' : o.by, known: new Map(), sent: '', follow: true, at: null, ready: false, peers: 0, ok: true };
     const my = net, on = f => (...a) => { if (net === my) f(...a); };
     net.conn = window.boardLive.connect({
       id: o.id, key: o.key, by: o.by, meta: o.key ? netMeta() : null,
@@ -183,7 +217,7 @@
       onState: on(ok => { if (ok !== net.ok) { net.ok = ok; flash(ok ? 'Связь восстановлена.' : 'Нет связи. Записи отправятся, когда она появится.', !ok); } }),
       onGone: on(() => { const was = student(); leaveNet(); if (L.share) L.share.forget(); shareBox(); ui(); flash(was ? 'Учитель закрыл эту доску.' : 'Доска для учеников больше не открывается. Создайте новую ссылку.', true); }),
     });
-    if (o.key) net.blank = JSON.stringify(store.blank);
+    if (o.key) net.sent = JSON.stringify(netMeta());
   }
   function leaveNet() { if (net) { net.conn.stop(); net = null; } }
   // окно «Ученикам» у учителя: ссылка, сколько учеников на доске, закрыть доступ. L.share даёт lesson.js
@@ -238,9 +272,18 @@
       for (let i = 1; i <= (store.blank[id] || 0); i++) list.push({ key: `b:${id}:${i}`, blank: true, after: id, i, part });
     };
     // раздел узнаём по названию: конспект могут дополнить, а записи должны остаться у своего раздела
+    // доска без урока: items по порядку — {key, tok, t | th, head: 'day' | 'lesson', name}; на ней бывают несколько занятий
+    if (L.items) {
+      if (!L.items.length || (store.ink.free || []).length) add({ key: 'free', blank: true, free: true }, 'free', 'tasks');   // писали, пока доска была пустой
+      L.items.forEach(x => add(x, x.t ? x.t.id : x.key, 'tasks'));
+    }
     theory.forEach(th => add({ key: 's:' + th.title, th }, 's:' + th.title, 'theory'));
-    tasks.forEach(t => add({ key: 't:' + t.id, t }, t.id, 'tasks'));
+    if (!L.items) tasks.forEach(t => add({ key: 't:' + t.id, t }, t.id, 'tasks'));
     if (!list.length) add({ key: 'free', blank: true, free: true }, 'free', 'tasks');
+    // задачи нумеруются заново в каждом занятии
+    let n = 0;
+    nums = new Map();
+    list.forEach(b => { if (b.head === 'day') n = 0; if (b.t) nums.set(b.t, ++n); });
     // готовые карточки не пересоздаём: в них уже загружены рисунки и анимации
     list.forEach(b => {
       b.el = els.get(b.key);
@@ -253,6 +296,13 @@
     blocks = list;
     col.replaceChildren(...list.map(b => b.el));
     cur = Math.min(cur, list.length - 1);
+  }
+  // занятие, к которому относится текущий блок: блоки от заголовка с датой до следующего
+  function lessonPart() {
+    let a = cur, z = cur + 1;
+    while (a > 0 && blocks[a].head !== 'day') a--;
+    while (z < blocks.length && blocks[z].head !== 'day') z++;
+    return blocks.slice(a, z);
   }
   const S = () => blocks[cur];
   const inkOf = b => store.ink[b.key] || [];
@@ -304,6 +354,7 @@
       </div>
       <div class="cm-ans cm-p" hidden></div>
       <div class="cm-share cm-p" hidden></div>
+      <div class="cm-toc cm-p" hidden></div>
       <div class="cm-left">
         <div class="cm-p">
           ${btn('data-tool="sel"', 'sel', 'Выделить и передвинуть (V)')}
@@ -326,8 +377,9 @@
       </div>
       <div class="cm-p cm-pages">
         <span class="cm-parts"><button class="cm-b cm-t" type="button" data-part="theory" title="Конспект урока">Теория</button><button class="cm-b cm-t" type="button" data-part="tasks" title="Задачи занятия">Задачи</button></span>
-        ${btn('data-c="prev"', 'prev', 'Предыдущая задача (←)')}<span class="cm-cnt"></span>${btn('data-c="next"', 'next', 'Следующая задача (→)')}
+        ${btn('data-c="prev"', 'prev', 'Предыдущая задача (←)')}<button class="cm-b cm-t cm-cnt" type="button" data-c="toc" title="Занятия и уроки этой доски"></button>${btn('data-c="next"', 'next', 'Следующая задача (→)')}
         <button class="cm-b cm-t" type="button" data-c="blank" title="Чистый лист под этой задачей (N)">+ Лист</button>
+        <button class="cm-b cm-t" type="button" data-c="rmitem" title="Убрать с этой доски" hidden></button>
         <button class="cm-b cm-t" type="button" data-c="unblank" title="Удалить этот чистый лист" hidden>Удалить лист</button>
       </div>
       <div class="cm-p cm-zoom">${btn('data-c="zout"', 'minus', 'Мельче (−)')}<button class="cm-b cm-t cm-pct" type="button" data-c="fit" title="По ширине, к началу задачи (0)"></button>${btn('data-c="zin"', 'plus', 'Крупнее (+)')}</div>
@@ -360,7 +412,7 @@
     document.addEventListener('keydown', onKey);
     document.addEventListener('keyup', e => { if (e.code === 'Space') { space = false; ui(); } });
     window.addEventListener('blur', () => { space = false; if (L) ui(); });
-    window.addEventListener('pagehide', () => { if (saveTimer) saveNow(); });
+    window.addEventListener('pagehide', () => { if (saveTimer) saveNow(true); });
   }
 
   let flashTimer;
@@ -405,7 +457,7 @@
   function pageHtml(s) {
     if (s.th) return s.th.html.replace(/ loading="lazy"/g, '');
     const t = s.t, c = window.taskRender.conditionHtml(t);
-    return (`<span class="cm-num">${tasks.indexOf(t) + 1}</span>${c.html}` +
+    return (`<span class="cm-num">${taskNo(t)}</span>${c.html}` +
       (c.rest.length ? `<div class="figs">${c.rest.map(src => `<img src="${src}" alt="Рисунок к задаче">`).join('')}</div>` : '') +
       `<p class="cm-meta">${[t.kim ? `КИМ ${esc(t.kim)}` : '', esc(t.id)].filter(Boolean).join(' · ')}</p>`)
       .replace(/ loading="lazy"/g, '');   // рисунки нужны сразу: и для размера карточки, и для PDF
@@ -421,10 +473,14 @@
 
   // «Задача 3 / 10»; чистый лист считается вместе с задачей, под которой он лежит
   function counter() {
+    if (L.items) {
+      const part = lessonPart(), all = part.filter(b => b.t), n = all.filter(b => blocks.indexOf(b) <= cur).length;
+      return all.length ? `${n} / ${all.length}` : '';
+    }
     const s = S(), list = blocks.filter(b => b.part === s.part && !b.blank), n = list.filter(b => blocks.indexOf(b) <= cur).length;
     return list.length ? `${n} / ${list.length}` : '';
   }
-  const taskNo = t => tasks.indexOf(t) + 1;
+  const taskNo = t => nums.get(t);
   function setCur(i) {
     lastIn[blocks[i].part] = blocks[i].key;
     if (i === cur) return;
@@ -445,10 +501,10 @@
     let y = 0;
     blocks.forEach((b, i) => {
       const [top, bottom] = inkSpan(b), up = Math.max(0, 20 - top);
-      b.h = b.blank ? Math.max(b.free ? 1600 : SHEET, bottom + (b.free ? 1000 : GROW)) : hs[i];
+      b.h = b.blank ? Math.max(b.free && !tasks.length ? 1600 : SHEET, bottom + (b.free && !tasks.length ? 1000 : GROW)) : hs[i];
       b.y0 = y;
       b.y = y + up;
-      y = b.y1 = b.y + Math.max(b.h + (b.blank ? 40 : b.th ? ROOM_S : ROOM_T), bottom + GROW);
+      y = b.y1 = b.y + Math.max(b.h + (b.blank || b.head ? 40 : b.th ? ROOM_S : ROOM_T), bottom + GROW);
       b.el.style.top = b.y + 'px';
       if (b.blank) b.el.style.height = b.h + 'px';
     });
@@ -779,6 +835,7 @@
     const d = drag;
     drag = null;
     if (d.st) {
+      if (!SHAPES[d.st.m]) d.st.p = thin(d.st.p);
       const p = d.st.p;
       if (!SHAPES[d.st.m] || Math.hypot(p[3] - p[0], p[4] - p[1]) * V.z > 4) change({ [d.b.key]: [...inkOf(d.b), d.st] });
     } else if (d.erase) {
@@ -792,6 +849,34 @@
     settle();
     paint();
     ui();
+  }
+  // убрать из линии лишние точки: на прямых участках — почти все, у изгибов — ничего. Линия выглядит так же, а места и
+  // трафика занимает в несколько раз меньше.
+  function thin(p) {
+    const n = p.length / 3;
+    if (n < 4) return p;
+    const keep = new Uint8Array(n), todo = [[0, n - 1]];
+    keep[0] = keep[n - 1] = 1;
+    while (todo.length) {
+      const [a, z] = todo.pop(), ax = p[a * 3], ay = p[a * 3 + 1], dx = p[z * 3] - ax, dy = p[z * 3 + 1] - ay, len = Math.hypot(dx, dy);
+      let far = 0.35, at = 0;
+      for (let i = a + 1; i < z; i++) {
+        const x = p[i * 3] - ax, y = p[i * 3 + 1] - ay, u = len ? Math.max(0, Math.min(1, (x * dx + y * dy) / (len * len))) : 0;
+        const d = Math.max(Math.hypot(x - u * dx, y - u * dy), Math.abs(p[i * 3 + 2] - p[a * 3 + 2]) * 4);
+        if (d > far) { far = d; at = i; }
+      }
+      if (!at && len > 16 && z - a > 1) at = (a + z) >> 1;
+      if (at) { keep[at] = 1; todo.push([a, at], [at, z]); }
+    }
+    // у резких изгибов оставляем и соседние точки, иначе сглаживание срезало бы угол
+    const idx = [...keep.keys()].filter(i => keep[i]);
+    idx.forEach((i, k) => {
+      if (!k || k === idx.length - 1) return;
+      const a = idx[k - 1], z = idx[k + 1], u = Math.atan2(p[i * 3 + 1] - p[a * 3 + 1], p[i * 3] - p[a * 3]), v = Math.atan2(p[z * 3 + 1] - p[i * 3 + 1], p[z * 3] - p[i * 3]);
+      const turn = Math.abs(Math.atan2(Math.sin(v - u), Math.cos(v - u)));
+      if (turn > 0.35) keep[i - 1] = keep[i + 1] = 1;
+    });
+    return p.filter((x, i) => keep[(i / 3) | 0]);
   }
   // ластик убирает целиком каждую линию, которую задел
   function eraseTo(p) {
@@ -887,6 +972,28 @@
     layout();
     goTo(cur);
   }
+  // убрать задачу или урок с доски; записи у них сохраняются и вернутся вместе с ними
+  const rmTok = () => { const s = S(); return L.items && L.setIds && s.tok && (s.t && !/^lesson:/.test(s.tok) || s.head === 'lesson') ? s.tok : null; };
+  function removeItem(btn) {
+    const tok = rmTok(), lesson = S().head === 'lesson';
+    if (!tok || !armed(btn, `Нажмите ещё раз, чтобы убрать ${lesson ? 'урок' : 'задачу'} с доски. Записи сохранятся и вернутся, если добавить ${lesson ? 'его' : 'её'} снова.`)) return;
+    L.items = L.items.filter(x => x.tok !== tok);
+    tasks = L.items.filter(x => x.t).map(x => x.t);
+    L.ids = L.ids.filter(x => x !== tok);
+    L.setIds(L.ids);
+    buildBlocks();
+    root.querySelectorAll('.cm-num').forEach(el => { const b = blocks.find(x => x.el === el.parentElement); if (b && b.t) el.textContent = taskNo(b.t); });
+    save();
+    cur = Math.max(0, cur - 1);
+    layout();
+    goTo(cur);
+  }
+  // оглавление доски ученика: занятия по датам и уроки
+  function toggleToc() {
+    const box = root.querySelector('.cm-toc'), heads = blocks.filter(b => b.head);
+    box.hidden = !box.hidden || !heads.length;
+    box.innerHTML = heads.map(b => `<button class="cm-b cm-t cm-toc-${b.head}" type="button" data-go="${blocks.indexOf(b)}">${esc(b.name)}</button>`).join('');
+  }
   // удаление с подтверждением вторым нажатием (окна подтверждения не используем)
   let armedAt = 0, armedBtn = null;
   function armed(b, text) {
@@ -979,11 +1086,11 @@
     const solid = [...solids(el), ...inkY], c = await shot(el, css);
     return { ...c, solid, strokes, box: union([[CROP[0], CROP[1], CROP[2], c.h - 16], ...boxesOf]) };
   }
-  async function answersBlock(css, holder) {
+  async function answersBlock(list, css, holder) {
     const el = document.createElement('div');
     el.className = 'cm-card cm-page cm-answers cond';
-    el.innerHTML = `<h2>Ответы</h2><table><tbody>${tasks.map((t, i) =>
-      `<tr><td><b>${i + 1}</b></td><td>${window.taskRender.answerHtml(t)}</td><td class="cm-id">${esc(t.id)}</td></tr>`).join('')}</tbody></table>`;
+    el.innerHTML = `<h2>Ответы</h2><table><tbody>${list.map(t =>
+      `<tr><td><b>${taskNo(t)}</b></td><td>${window.taskRender.answerHtml(t)}</td><td class="cm-id">${esc(t.id)}</td></tr>`).join('')}</tbody></table>`;
     holder.replaceChildren(el);
     const solid = solids(el), c = await shot(el, css);
     return { ...c, solid, strokes: [], box: [CROP[0], CROP[1], CROP[2], c.h - 16], newPage: true };
@@ -1092,9 +1199,11 @@
   async function pdf() {
     if (pdfBusy) return;
     // задачи берём все, разделы теории и чистые листы — только с записями
-    const lesson = L, list = blocks.filter(b => b.t || hasInk(b)), d = new Date(), z = n => String(n).padStart(2, '0');
+    // на доске с несколькими занятиями — только то, которое сейчас на экране
+    const lesson = L, part = L.items ? lessonPart() : blocks, day = part[0].head === 'day' ? part[0] : null;
+    const list = part.filter(b => b.t || hasInk(b)), done = list.filter(b => b.t).map(b => b.t), d = day ? new Date(day.tok.slice(4) + 'T12:00') : new Date(), z = n => String(n).padStart(2, '0');
     const date = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`, name = lesson.board ? lesson.title : `Урок ${lesson.topic}`;
-    if (!list.length) { flash('На доске пока нет записей.'); return; }
+    if (!list.length) { flash(day ? 'В этом занятии пока нет ни задач, ни записей.' : 'На доске пока нет записей.'); return; }
     pdfBusy = true;
     const holder = document.createElement('div');
     holder.className = 'cm-holder';
@@ -1102,13 +1211,13 @@
     try {
       flash('Готовлю PDF…', true);
       await Promise.all(['', 'italic ', '700 '].map(f => document.fonts.load(f + '10px "CMU Serif"', 'Ая1')));
-      const css = await cssText(), out = pdfPages(lesson.exam || 'ЕГЭ', lesson.board ? lesson.title : `Урок ${lesson.topic}. ${lesson.title}`);
+      const css = await cssText(), out = pdfPages(lesson.exam || 'ЕГЭ', lesson.board ? lesson.title + (day ? '. ' + day.name : '') : `Урок ${lesson.topic}. ${lesson.title}`);
       for (const [i, s] of list.entries()) {
         if (L !== lesson) return;
         flash(`Готовлю PDF: ${i + 1} из ${list.length}…`, true);
         await out.add(await pdfBlock(s, css, holder));
       }
-      if (tasks.length && !student()) await out.add(await answersBlock(css, holder));
+      if (done.length && !student()) await out.add(await answersBlock(done, css, holder));
       const pages = await out.end();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(makePdf(pages));
@@ -1143,6 +1252,9 @@
     c('clear')[0].disabled = !inkOf(s).some(canEdit);
     c('prev')[0].disabled = cur === 0;
     c('next')[0].disabled = cur === blocks.length - 1;
+    const rm = c('rmitem')[0], tok = !student() && !s.after && rmTok();
+    rm.hidden = !tok;
+    if (tok) rm.textContent = s.head ? 'Убрать урок' : 'Убрать задачу';
     c('unblank')[0].hidden = !s.after || student();
     root.querySelector('.cm-cnt').textContent = counter();
     blocks.forEach((b, i) => b.el.classList.toggle('cur', i === cur && blocks.length > 1));
@@ -1175,14 +1287,16 @@
     if (!b || !root.contains(b)) return;
     b.blur();   // иначе пробел («Рука») нажимал бы последнюю кнопку
     const d = b.dataset;
-    if (d.tool) setTool(d.tool);
+    if (d.c !== 'toc') root.querySelector('.cm-toc').hidden = true;
+    if (d.go) go(+d.go);
+    else if (d.tool) setTool(d.tool);
     else if (d.part) goPart(d.part);
     else if (d.shape) { shape = d.shape; ui(); }
     else if (d.color) setColor(d.color);
     else if (d.size) { size = +d.size; ui(); }
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
       clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: inkOf(S()).filter(st => !canEdit(st)) }); } },
     }[d.c] || (() => {}))();
   }
@@ -1214,14 +1328,17 @@
 
   // ---- открыть / закрыть ----
   // lesson — урок {id, topic, title, exam} или доска без урока {id, title, exam, board: true, rename, back — адрес после закрытия};
+  // у доски items — её состав (buildBlocks), ids — тот же состав кодами, setIds(ids) — сохранить, at — код, с которого начать;
   // sections — разделы конспекта [{title, html}]; share — у учителя: {key(), url(код), id — уже открытая ученикам, remember(код), forget()};
   // live — у ученика: {id, by}
-  function open(lesson, list, sections) {
+  async function open(lesson, list, sections) {
     if (L) saveNow();
     leaveNet();
+    const no = ++openNo, saved = lesson.live ? { blank: lesson.live.blank || {}, ink: {} } : await readStore(lesson.id);
+    if (no !== openNo) return;   // пока читали записи, открыли другое
     if (!root) build();
     L = lesson;
-    tasks = list;
+    tasks = L.items ? L.items.filter(x => x.t).map(x => x.t) : list;
     theory = sections || [];
     lastIn = {};
     past = []; future = []; blocks = [];
@@ -1230,7 +1347,7 @@
     solOf = null;
     cardSize.disconnect();
     els = new Map();
-    if (L.live) store = { blank: L.live.blank || {}, ink: {} }; else loadStore();
+    store = saved;
     cur = 0;
     root.hidden = false;
     document.documentElement.classList.add('cm-open');
@@ -1239,7 +1356,7 @@
     name.hidden = !L.board || !!L.live;
     if (L.board) name.value = L.title; else ttl.textContent = `${L.topic}. ${L.title}`;
     if (L.live && L.board) ttl.textContent = L.title;
-    root.querySelector('.cm-share').hidden = root.querySelector('.cm-ans').hidden = root.querySelector('.cm-sol').hidden = true;
+    root.querySelector('.cm-toc').hidden = root.querySelector('.cm-share').hidden = root.querySelector('.cm-ans').hidden = root.querySelector('.cm-sol').hidden = true;
     root.classList.remove('with-sol');
     live.classList.remove('pass');
     fitted = true;
@@ -1248,11 +1365,15 @@
     buildBlocks();
     layout();
     resize();
-    goTo(0);
+    // доска ученика открывается на том, что добавили, или на последнем занятии
+    const at = L.at ? blocks.findIndex(b => b.tok === L.at) : -1;
+    goTo(at >= 0 ? at : Math.max(0, blocks.map(b => b.head).lastIndexOf('day')));
+    if (!L.live && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // не удалять записи при нехватке места
     // учитель открыл режим в браузере (не в Телеграме) — кнопка «Режим занятия» будет видна в его уроках
     if (!L.live) try { localStorage.setItem('cmTeacher', '1'); } catch (e) { /* без хранилища — только по ссылке */ }
   }
   function close() {
+    openNo++;
     if (!root || root.hidden) return;
     if (saveTimer) saveNow();
     leaveNet();
@@ -1270,5 +1391,5 @@
     if (/^#(class|board|live)=/.test(location.hash)) location.hash = back;
   }
 
-  window.classMode = { open, close, isOpen: () => !!(root && !root.hidden) };
+  window.classMode = { open, close, forget, isOpen: () => !!(root && !root.hidden) };
 })();
