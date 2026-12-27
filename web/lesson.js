@@ -155,14 +155,16 @@
     if (!el || !L || !hasClass(L) || !classTeacher()) return;
     const inTg = !!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData);
     el.hidden = false;
-    el.innerHTML = `<a class="btn solid orange" href="#class=${esc(L.id)}">Режим занятия</a>
+    el.innerHTML = `<button class="btn solid orange" type="button" data-cl="open">Режим занятия</button>
+      ${inTg ? `<a class="btn" href="#class=${esc(L.id)}">Открыть здесь</a>` : ''}
       ${inTg ? '<button class="btn" type="button" data-cl="copy">Ссылка для компьютера</button>' : ''}
       <span class="small">${(L.class || []).length ? 'задач: ' + L.class.length : 'только теория'}</span>`;
   }
   document.addEventListener('tg-progress', renderClass);
   $('lesson').addEventListener('click', e => {
-    const b = e.target.closest('[data-cl="copy"]');
+    const b = e.target.closest('[data-cl]');
     if (!b) return;
+    if (b.dataset.cl === 'open') { addToBoard(['lesson:' + $('lesson').dataset.topic]); return; }
     const url = SITE + '#class=' + $('lesson').dataset.topic;
     const done = () => { b.textContent = 'Скопировано'; setTimeout(() => { b.textContent = 'Ссылка для компьютера'; }, 1500); };
     if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, () => prompt('Ссылка:', url));
@@ -179,79 +181,222 @@
   const conspectLoad = L => L.conspect != null || !L.conspect_url ? Promise.resolve(L.conspect || '')
     : fetch(L.conspect_url).then(r => r.json()).then(c => (L.conspect = c.conspect || ''));
   let classLoad = null;
+  const script = (tplId, file) => new Promise((ok, no) => {
+    const tpl = document.getElementById(tplId), src = tpl && tpl.content.querySelector('script')?.getAttribute('src');
+    const sc = document.createElement('script');
+    sc.src = src || file;
+    sc.onload = ok; sc.onerror = no;
+    document.head.appendChild(sc);
+  });
   const loadClass = () => {
-    if (!classLoad) classLoad = new Promise((ok, no) => {
-      const tpl = document.getElementById('class-src'), src = tpl && tpl.content.querySelector('script')?.getAttribute('src');
-      const sc = document.createElement('script');
-      sc.src = src || 'web/class.js';
-      sc.onload = ok; sc.onerror = () => { classLoad = null; no(); };
-      document.head.appendChild(sc);
-    });
+    if (!classLoad) {
+      classLoad = Promise.all([script('live-src', 'web/live.js'), script('class-src', 'web/class.js')]);
+      classLoad.catch(() => { classLoad = null; });
+    }
     return classLoad;
   };
+  const getJson = (k, no) => { try { return JSON.parse(localStorage.getItem(k)) || no; } catch (e) { return no; } };
+  const setJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* без хранилища — до закрытия страницы */ } };
+  // Общая доска. Ключ учителя (cmKey) приходит из Телеграма в адресе (&k=…) один раз на браузер и сразу из адреса убирается.
+  // cmLive: {урок или доска: код общей доски} — открытая ученикам доска остаётся открытой и в следующий раз.
+  const shareOf = id => ({
+    id: getJson('cmLive', {})[id],
+    key: () => getJson('cmKey', null),
+    url: live => SITE + '#live=' + live,
+    remember(live) { this.id = live; setJson('cmLive', { ...getJson('cmLive', {}), [id]: live }); },
+    forget() { this.id = null; const all = getJson('cmLive', {}); delete all[id]; setJson('cmLive', all); },
+  });
+  const own = tid => { for (const L of list) { const t = (L.tasks || []).find(x => x.id === tid); if (t) return t; } return null; };
+  const tasksOf = ids => ids.map(tid => own(tid) || window.bankView.task(tid)).filter(Boolean);
+  // ученик открыл ссылку #live=<код>: сначала узнаём, из чего собрана доска, потом собираем такую же
+  function openLive(p) {
+    const id = p.get('live');
+    Promise.all([loadClass(), bankReady, load]).then(() => window.boardLive.peek(id)).then(async r => {
+      if (new URLSearchParams(location.hash.slice(1)).get('live') !== id) return;
+      const m = r.meta, L = m && m.lesson && list.find(x => x.id === m.lesson);
+      if (!m) { liveNote(r.fail === 404 || r.fail === 400 ? 'Эта доска закрыта. Попросите у учителя новую ссылку.' : 'Не получилось открыть доску. Проверьте интернет и обновите страницу.'); return; }
+      let by = getJson('cmBy', null);
+      if (!/^s[a-z0-9]{12}$/.test(by)) { by = 's' + Array.from(crypto.getRandomValues(new Uint8Array(12)), x => (x % 36).toString(36)).join(''); setJson('cmBy', by); }
+      const live = { id, by, blank: m.blank };
+      if (L) window.classMode.open({ ...L, live, share: null }, tasksOf(L.class || []), theoryOf(await conspectLoad(L).catch(() => '')));
+      else window.classMode.open({ id: 'live', title: 'Доска занятия', exam: m.exam, board: true, back: '', live, ids: m.ids || [], items: await boardItems(m.ids || []) });
+      liveNote('');
+    }).catch(() => liveNote('Не получилось открыть доску. Проверьте интернет и обновите страницу.'));
+    liveNote('Открываю доску…');
+  }
+  function liveNote(text) {
+    let el = document.getElementById('live-note');
+    if (!el) { el = document.createElement('div'); el.id = 'live-note'; el.className = 'live-note'; document.body.appendChild(el); }
+    el.textContent = text;
+    el.hidden = !text;
+  }
   function openClass(L) {
     // не загрузился конспект — занятие откроется с одними задачами
     Promise.all([loadClass(), conspectLoad(L).catch(() => ''), bankReady]).then(([, src]) => {
       if (new URLSearchParams(location.hash.slice(1)).get('class') !== L.id) return;
-      const own = Object.fromEntries((L.tasks || []).map(t => [t.id, t]));
-      window.classMode.open(L, (L.class || []).map(id => own[id] || window.bankView.task(id)).filter(Boolean), theoryOf(src));
+      window.classMode.open({ ...L, share: shareOf(L.id) }, tasksOf(L.class || []), theoryOf(src));
     }).catch(() => {});
   }
 
-  // ---- доска без урока: задачи из подборки или пустая (кнопки «На доску» и «Доски» в банке) ----
-  // Список досок — в этом браузере (cmBoards: [{id, title, ids, at}], новые первыми), записи — в cm:<id>.
-  // Адрес #board=<id>&ids=<задачи>: по нему доска создаётся и в другом браузере (из Телеграма), но без записей.
-  let boardsMem = [], boardBack = '';
-  const getBoards = () => { try { return JSON.parse(localStorage.getItem('cmBoards')) || []; } catch (e) { return boardsMem; } };
-  const setBoards = l => { boardsMem = l; try { localStorage.setItem('cmBoards', JSON.stringify(l)); } catch (e) { /* остаётся boardsMem */ } };
+  // ---- доски: у каждого ученика своя, ещё бывают доска по подборке без ученика и пустая ----
+  // Список досок — в этом браузере (cmBoards: [{id, title, ids, at, who}], последние первыми; who — доска ученика),
+  // записи — в classMode под тем же id. ids — состав доски по порядку: 'day:2026-12-27' — заголовок занятия,
+  // 'lesson:1.1.3' — урок целиком (теория и задачи занятия), остальное — задачи.
+  // Адреса: #board=<id>; #add=<состав через запятую> — спросить, на чью доску это добавить (так доску открывают из Телеграма).
+  let boardsMem = [], boardBack = '', boardAt = null;
+  const getBoards = () => getJson('cmBoards', boardsMem);
+  const setBoards = l => { boardsMem = l; setJson('cmBoards', l); };
   const dayOf = at => new Date(at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
-  const newBoard = (ids, id) => ({ id: id || 'b' + Date.now().toString(36), title: `${ids.length ? 'Задачи' : 'Доска'} ${dayOf(Date.now())}`, ids, at: Date.now() });
-  const boardHash = b => `#board=${b.id}${b.ids.length ? '&ids=' + b.ids.map(encodeURIComponent).join(',') : ''}`;
+  const today = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `day:${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+  const dayName = tok => new Date(tok.slice(4) + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/ г\.$/, '');
+  const taskCount = ids => ids.filter(x => !/^(day|lesson):/.test(x)).length;
+  const newBoard = (ids, title) => ({ id: 'b' + Date.now().toString(36), title: title || `${ids.length ? 'Задачи' : 'Доска'} ${dayOf(Date.now())}`, ids, at: Date.now(), ...(title ? { who: true } : {}) });
   const tgApp = () => { const t = window.Telegram && window.Telegram.WebApp; return t && t.initData ? t : null; };
-  function goBoard(b) { boardBack = location.hash; location.hash = boardHash(b); }
-  // те же задачи — та же доска; к сегодняшней доске, если подборку дополнили, новые задачи добавляются
+  // at — код, с которого начать показ
+  function goBoard(b, at) {
+    setBoards([b, ...getBoards().filter(x => x.id !== b.id)]);
+    if (!/^#(add|board|class)=/.test(location.hash)) boardBack = location.hash;
+    boardAt = at || null;
+    location.hash = '#board=' + b.id;
+  }
+  // подборка без ученика: те же задачи — та же доска; к сегодняшней доске, если подборку дополнили, новые задачи добавляются
   function boardOf(ids) {
-    const l = getBoards(), has = b => b.ids.length && b.ids.every(id => ids.includes(id));
-    return l.find(b => has(b) && b.ids.length === ids.length)
-      || l.find(b => has(b) && new Date(b.at).toDateString() === new Date().toDateString()) || newBoard(ids);
+    const l = getBoards().filter(b => !b.who), has = b => b.ids.length && b.ids.every(id => ids.includes(id));
+    const b = l.find(b => has(b) && b.ids.length === ids.length) || l.find(b => has(b) && new Date(b.at).toDateString() === new Date().toDateString()) || newBoard(ids);
+    b.ids = ids;
+    return b;
+  }
+  // добавить в конец доски ученика; что на ней уже есть, второй раз не добавляем. Ответ — код, с которого показывать, или null (нет места)
+  const BOARD_MAX = 300;   // столько частей состава принимает сервер (cleanMeta)
+  function addTo(b, toks) {
+    const fresh = toks.filter(x => !b.ids.includes(x)), days = b.ids.filter(x => /^day:/.test(x));
+    if (fresh.length) {
+      const more = days[days.length - 1] === today() ? fresh : [today(), ...fresh];
+      if (b.ids.length + more.length > BOARD_MAX) return null;
+      b.ids = [...b.ids, ...more];
+      b.at = Date.now();
+    }
+    return fresh[0] || toks[0];
+  }
+  // состав кодами → блоки столбца
+  async function boardItems(ids) {
+    const lessonOf = tok => list.find(x => x.id === tok.slice(7)), seen = new Set(), out = [];
+    const src = Object.fromEntries(await Promise.all(ids.filter(x => /^lesson:/.test(x)).map(async tok => {
+      const L = lessonOf(tok);
+      return [tok, L ? theoryOf(await conspectLoad(L).catch(() => '')) : []];
+    })));
+    const head = (tok, kind, name) => out.push({ key: 's:' + tok, tok, head: kind, name, th: { html: `<h2 class="cm-h cm-h-${kind}">${esc(name)}</h2>` } });
+    const task = (t, tok) => { if (!seen.has(t.id)) { seen.add(t.id); out.push({ key: 't:' + t.id, tok, t }); } };
+    ids.forEach(tok => {
+      if (/^day:/.test(tok)) { head(tok, 'day', dayName(tok)); return; }
+      const L = /^lesson:/.test(tok) && lessonOf(tok);
+      if (!L) { tasksOf([tok]).forEach(t => task(t, tok)); return; }
+      head(tok, 'lesson', `Урок ${L.topic}. ${L.title}`);
+      src[tok].forEach(th => out.push({ key: `s:${L.id}:${th.title}`.slice(0, 300), tok, th }));
+      tasksOf(L.class || []).forEach(t => task(t, tok));
+    });
+    return out;
+  }
+  function boardExam(ids) {
+    const tasks = ids.filter(x => !/^(day|lesson):/.test(x)), lessons = ids.filter(x => /^lesson:/.test(x));
+    return lessons.length ? (/^lesson:oge-/.test(lessons[lessons.length - 1]) ? 'ОГЭ' : 'ЕГЭ') : (tasks.length && window.taskRender.hwExam(tasks)) || window.EXAM;
   }
   function openBoard(p) {
-    const id = p.get('board').replace(/[^\w-]/g, ''), ids = (p.get('ids') || '').split(',').filter(Boolean), l = getBoards();
-    if (!id) return;
-    let b = l.find(x => x.id === id);
-    if (!b) l.unshift(b = newBoard(ids, id));
-    else if (ids.length) b.ids = ids;
-    setBoards(l);
-    Promise.all([loadClass(), bankReady, load]).then(() => {
+    const id = p.get('board').replace(/[^\w-]/g, ''), at = boardAt;
+    boardAt = null;
+    Promise.all([loadClass(), bankReady, load]).then(async () => {
+      const b = getBoards().find(x => x.id === id);
+      if (!b) { location.hash = '#boards'; return; }   // доска из другого браузера
+      const items = await boardItems(b.ids);
       if (new URLSearchParams(location.hash.slice(1)).get('board') !== p.get('board')) return;
-      const own = tid => { for (const L of list) { const t = (L.tasks || []).find(x => x.id === tid); if (t) return t; } return null; };
+      const keep = f => { const now = getBoards(), x = now.find(y => y.id === id); if (x) { f(x); setBoards(now); } };
       window.classMode.open({
-        id, title: b.title, exam: window.taskRender.hwExam(b.ids) || window.EXAM, board: true, back: boardBack,
-        rename(title) { const now = getBoards(), x = now.find(y => y.id === id); if (x) { x.title = title; setBoards(now); } },
-      }, b.ids.map(tid => window.bankView.task(tid) || own(tid)).filter(Boolean), []);
+        id, title: b.title, exam: boardExam(b.ids), board: true, back: boardBack, share: shareOf(id), items, ids: b.ids, at,
+        rename: title => keep(x => { x.title = title; }), setIds: ids => keep(x => { x.ids = ids; }),
+      });
     }).catch(() => {});
   }
+
+  // ---- «Чья доска?»: на чью доску добавить урок или подборку ----
+  let adding = null;   // {toks, back}
+  function askBoard(toks) {
+    adding = { toks, back: /^#(add|board|class)=/.test(location.hash) ? '' : location.hash };
+    let el = document.getElementById('bd-ask');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'bd-ask';
+      el.className = 'bd-ask';
+      document.body.appendChild(el);
+      el.addEventListener('click', e => {
+        const a = e.target.closest('[data-ask]');
+        if (e.target === el || (a && a.dataset.ask === 'close')) { closeAsk(); return; }
+        if (!a) return;
+        if (a.dataset.ask === 'none') {
+          const t = adding.toks, L = /^lesson:/.test(t[0]) ? t[0].slice(7) : null;
+          boardBack = adding.back;
+          el.hidden = true;
+          if (L) location.hash = '#class=' + L; else goBoard(boardOf(t));
+        } else { const b = getBoards().find(x => x.id === a.dataset.ask); if (b) choose(b); }
+      });
+      el.addEventListener('submit', e => {
+        e.preventDefault();
+        const name = e.target.elements.name.value.trim();
+        if (name) choose(getBoards().find(b => b.who && b.title.toLowerCase() === name.toLowerCase()) || newBoard([], name));
+      });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape' && !el.hidden) closeAsk(); });
+    }
+    const choose = b => {
+      const at = addTo(b, adding.toks);
+      if (!at) { el.querySelector('.bd-msg').textContent = `На доске «${b.title}» больше нет места. Создайте этому ученику новую, например «${b.title} 2».`; return; }
+      boardBack = adding.back;
+      el.hidden = true;
+      goBoard(b, at);
+    };
+    load.then(() => {
+      const L = /^lesson:/.test(toks[0]) && list.find(x => x.id === toks[0].slice(7)), who = getBoards().filter(b => b.who);
+      el.innerHTML = `<div class="bd-box" role="dialog" aria-label="Чья доска?"><h2>Чья доска?</h2>
+        <p class="small">${L ? `Урок ${esc(L.topic)}. ${esc(L.title)}` : 'Задач из подборки: ' + toks.length}. Добавится в конец доски ученика.</p>
+        ${who.map(b => `<button class="bd-who" type="button" data-ask="${esc(b.id)}"><b>${esc(b.title)}</b><span class="small">занятие ${dayOf(b.at)}</span></button>`).join('')}
+        <form class="bd-new"><input name="name" maxlength="60" placeholder="Имя нового ученика" autocomplete="off"><button class="btn solid" type="submit">Создать доску</button></form>
+        <p class="bd-msg small" role="status"></p>
+        <div class="bd-top"><button class="link" type="button" data-ask="none">Без ученика</button><button class="link" type="button" data-ask="close">Отмена</button></div></div>`;
+      el.hidden = false;
+      if (!who.length) el.querySelector('input').focus();
+    });
+  }
+  function closeAsk() {
+    const el = document.getElementById('bd-ask');
+    if (el) el.hidden = true;
+    if (/^#add=/.test(location.hash)) location.hash = '';
+  }
+
   function renderBoards() {
     const on = classTeacher(), box = $('boards');
     $('pick-board').hidden = $('boards-open').hidden = !on;
     if (!on) box.hidden = true;
     if (box.hidden) return;
-    box.innerHTML = `<div class="bd-top"><button class="btn solid" type="button" data-bd="new">+ Пустая доска</button>
-      <button class="link" type="button" data-bd="close">Закрыть</button></div>
-      ${getBoards().map(b => `<div class="bd-row" data-id="${esc(b.id)}"><button class="link" type="button" data-bd="open">${esc(b.title)}</button>
-        <span class="small">${b.ids.length ? 'задач: ' + b.ids.length + ' · ' : ''}${dayOf(b.at)}</span>
-        <button class="link bd-del" type="button" data-bd="del">Удалить</button></div>`).join('')}
-      <p class="small">Чтобы открыть на доске задачи банка, добавьте их в подборку и нажмите «На доску».</p>`;
+    const row = b => { const n = taskCount(b.ids), k = b.ids.filter(x => /^lesson:/.test(x)).length;
+      return `<div class="bd-row" data-id="${esc(b.id)}"><button class="link" type="button" data-bd="open">${esc(b.title)}</button>
+        <span class="small">${[k ? 'уроков: ' + k : '', n ? 'задач: ' + n : '', dayOf(b.at)].filter(Boolean).join(' · ')}</span>
+        <button class="link bd-del" type="button" data-bd="del">Удалить</button></div>`; };
+    const all = getBoards(), who = all.filter(b => b.who), rest = all.filter(b => !b.who);
+    box.innerHTML = `<form class="bd-new"><input name="name" maxlength="60" placeholder="Имя ученика" autocomplete="off"><button class="btn solid" type="submit">Создать доску ученика</button></form>
+      ${who.map(row).join('')}
+      <div class="bd-top"><button class="btn" type="button" data-bd="new">+ Пустая доска</button><button class="link" type="button" data-bd="close">Закрыть</button></div>
+      ${rest.map(row).join('')}
+      <p class="small">Урок добавляется на доску ученика кнопкой «Режим занятия», задачи банка — через подборку и «На доску».</p>`;
+  }
+  // из Телеграма доска открывается в обычном браузере: там записи, планшет и большой экран
+  function addToBoard(toks) {
+    const t = tgApp();
+    if (t) t.openLink(SITE + '#add=' + toks.map(encodeURIComponent).join(',') + keyHash()); else askBoard(toks);
   }
   $('pick-board').addEventListener('click', () => {
-    const b = boardOf(window.taskRender.pick.get()), t = tgApp();
-    b.ids = window.taskRender.pick.get();
-    // из Телеграма доска открывается в обычном браузере
-    if (t) t.openLink(SITE + boardHash(b)); else goBoard(b);
+    addToBoard(window.taskRender.pick.get());
   });
   $('boards-open').addEventListener('click', () => {
     const t = tgApp();
-    if (t) { t.openLink(SITE + '#boards'); return; }
+    if (t) { t.openLink(SITE + '#boards=1' + keyHash()); return; }
     $('boards').hidden = !$('boards').hidden;
     renderBoards();
   });
@@ -264,12 +409,24 @@
     else if (act === 'open' && b) goBoard(b);
     else if (act === 'del' && b) {
       if (!a.dataset.sure) { a.dataset.sure = '1'; a.textContent = 'Удалить вместе с записями?'; return; }
+      const s = shareOf(id);
       setBoards(getBoards().filter(x => x.id !== id));
-      try { localStorage.removeItem('cm:' + id); } catch (x) { /* без хранилища записей и нет */ }
+      loadClass().then(() => { window.classMode.forget(id); if (s.id && s.key()) window.boardLive.close(s.key(), s.id); s.forget(); }).catch(() => {});
       renderBoards();
     }
   });
-  document.addEventListener('tg-progress', renderBoards);
+  $('boards').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = e.target.elements.name.value.trim();
+    if (name) goBoard(getBoards().find(b => b.who && b.title.toLowerCase() === name.toLowerCase()) || newBoard([], name));
+  });
+  // ключ учителя для браузера берём заранее: окно Телеграм открывает только сразу после нажатия
+  let boardKey = '';
+  const keyHash = () => (boardKey ? '&k=' + boardKey : '');
+  document.addEventListener('tg-progress', () => {
+    renderBoards();
+    if (window.tgTeacher && !boardKey) window.tgApi('board_key').then(r => { boardKey = (r && r.key) || ''; });
+  });
   renderBoards();
   $('lesson').addEventListener('click', e => {
     const b = e.target.closest('[data-ls]');
@@ -403,11 +560,27 @@
 
   // адрес → вкладка: #lessons или #lesson=<тема> открывают «Уроки» (true), остальное — не наше (false)
   function route() {
-    const h = location.hash.slice(1), p = new URLSearchParams(h), cls = p.get('class');
+    const p = new URLSearchParams(location.hash.slice(1));
+    if (p.get('k')) {   // ключ учителя из Телеграма
+      if (/^\d+\.[0-9a-f]{40}$/.test(p.get('k'))) setJson('cmKey', p.get('k'));
+      history.replaceState(null, '', location.href.replace(/&k=[^&]*/, ''));
+      p.delete('k');
+    }
+    const h = location.hash.slice(1), cls = p.get('class');
+    if (p.get('live')) { window.setTab('bank'); openLive(p); return true; }
+    liveNote('');
+    const ask = document.getElementById('bd-ask');
+    if (ask) ask.hidden = true;
+    if (p.get('add')) {
+      try { localStorage.setItem('cmTeacher', '1'); } catch (e) { /* без хранилища досок не будет */ }
+      window.setTab('bank');
+      askBoard(p.get('add').split(',').filter(Boolean).slice(0, 200));
+      return true;
+    }
     if (p.get('board')) { window.setTab('bank'); openBoard(p); return true; }
     const topic = p.get('lesson') || cls;
     if (!cls && window.classMode) window.classMode.close();
-    if (h === 'boards') {   // из Телеграма: список досок в браузере
+    if (/^boards\b/.test(h)) {   // из Телеграма: список досок в браузере
       try { localStorage.setItem('cmTeacher', '1'); } catch (e) { /* без хранилища списка нет */ }
       history.replaceState(null, '', location.pathname + location.search);
       window.setTab('bank');
@@ -441,7 +614,7 @@
   document.addEventListener('tab', e => {
     if (e.detail !== 'lessons') return;
     const t = $('lesson').dataset.topic;
-    if (!/^#(lesson|class=)/.test(location.hash)) history.replaceState(null, '', t && !$('lesson').hidden ? '#lesson=' + t : '#lessons');
+    if (!/^#(lesson|class=)/.test(location.hash) && !(/tgWebAppData/.test(location.hash) && !window.Telegram)) history.replaceState(null, '', t && !$('lesson').hidden ? '#lesson=' + t : '#lessons');
   });
 
   window.lessonView = { route, mountAnims };

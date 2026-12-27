@@ -79,7 +79,8 @@
   function writeHash(st) {
     // адрес вкладки «Уроки» (#lessons, #lesson=<тема>) ведёт lesson.js
     if (tab !== 'bank' || (view && view.link)) return;   // #id=… не перетираем
-    if (/^#board/.test(location.hash)) return;           // доска учителя (lesson.js)
+    if (/^#(add|board|live)/.test(location.hash)) return;    // доска занятия (lesson.js)
+    if (/tgWebAppData/.test(location.hash) && !window.Telegram) return;   // данные входа ещё не прочитал скрипт Телеграма: сотрём — ученик и учитель останутся без входа
     const p = new URLSearchParams();
     Object.entries(st).forEach(([k, v]) => { if (v) p.set(k, v); });
     const h = p.toString();
