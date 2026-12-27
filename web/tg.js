@@ -159,12 +159,21 @@
     });
   }
   startLogin();
+  // Бот может писать (ДЗ, напоминания о серии) только тем, кто нажимал «Запустить» в чате с ботом.
+  // Кто открыл приложение по ссылке и бота не запускал, у того allows_write_to_pm нет: один раз просим разрешение.
+  function askWrite() {
+    const u = tg.initDataUnsafe && tg.initDataUnsafe.user;
+    if (!u || u.allows_write_to_pm || !tg.requestWriteAccess || !(tg.isVersionAtLeast && tg.isVersionAtLeast('6.9'))) return;
+    try { if (localStorage.getItem('tgWriteAsked')) return; localStorage.setItem('tgWriteAsked', '1'); } catch (e) { return; }
+    try { tg.requestWriteAccess(); } catch (e) { /* старый Телеграм */ }
+  }
   function afterLogin(res) {
     Promise.resolve(res).then(res => {
     window.tgUser = res.user;
     window.tgApi = api;
     window.tgTeacher = !!res.teacher;
     if (res.profile && !res.profile.last_name) askProfile();
+    else askWrite();
     if (res.profile && ogeByGrade(res.profile.grade)) return null;
     loadHomework();
     return api('progress');
@@ -266,6 +275,7 @@
         if (!res) { msg.textContent = 'Не получилось сохранить, попробуйте ещё раз.'; return; }
         f.hidden = true;
         ogeByGrade(grade);
+        askWrite();
       });
     });
   }

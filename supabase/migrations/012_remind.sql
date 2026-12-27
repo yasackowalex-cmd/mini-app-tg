@@ -12,6 +12,14 @@ select cron.schedule('streak-remind', '0 16 * * *', $$
   select net.http_post(
     url := 'https://jbvcqegszgggvlbyccwk.supabase.co/functions/v1/clever-responder',
     headers := '{"Content-Type": "application/json"}'::jsonb,
-    body := '{"cron": "СЕКРЕТ"}'::jsonb
+    body := '{"cron": "СЕКРЕТ"}'::jsonb,
+    -- рассылка идёт дольше 5 секунд (ожидание по умолчанию): без этого база обрывала запрос
+    timeout_milliseconds := 60000
   );
 $$);
+
+-- Проверка (выполнять по одной строке):
+--   select jobname, schedule, active from cron.job;                                            -- есть ли расписание streak-remind
+--   select status, return_message, start_time from cron.job_run_details order by start_time desc limit 5;
+--   select status_code, content, timed_out, error_msg, created from net._http_response order by created desc limit 5;
+--     в content: due — у скольких идёт серия и сегодня нет решённых, sent — скольким дошло, webhook — ок ли приветствие на /start.
