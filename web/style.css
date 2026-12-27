@@ -795,7 +795,7 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm-shot .cm-card, .cm-holder .cm-card { position: relative; box-shadow: none; border-radius: 0; }
 @media (max-width: 700px) {
   .cm-ttl, .cm-zoom, [data-c="full"] { display: none; }
-  .cm-top { left: 6px; top: 6px; max-width: none; } .cm-right { right: 6px; top: 6px; } .cm-left { left: 6px; }
+  .cm-top { left: 6px; top: 6px; max-width: none; } .cm-right { right: 6px; top: 6px; max-width: calc(100vw - 66px); overflow-x: auto; justify-content: flex-start; scrollbar-width: none; } .cm-left { left: 6px; }
   .cm-b.cm-t { padding: 0 8px; font-size: 14px; }
   .cm-opt { left: 6px; right: 6px; top: 60px; transform: none; justify-content: center; }
   .cm-opt, .cm-opt > div { flex-direction: row; }
