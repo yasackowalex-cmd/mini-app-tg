@@ -6,6 +6,7 @@
 // Записи хранятся по блокам столбца в координатах блока (карточка шириной W стоит в точке 0,0). Место блока в столбце
 // считает layout(), поэтому записи не съезжают относительно текста, если соседние блоки стали длиннее или добавились.
 // Экран — окно {x, y, z} на доску. Записи лежат в этом браузере (localStorage, ключ cm:<урок или доска>).
+// Общая доска (кнопка «Ученикам»): ученики открывают её по ссылке #live=<код>, видят записи и пишут сами (web/live.js).
 // Открывается адресом #class=<урок> или #board=<доска> (lesson.js) — window.classMode.open(L, tasks, theory).
 (function () {
   'use strict';
@@ -15,7 +16,7 @@
   const COLORS = ['#1B1F3B', '#0066FF', '#E53935', '#1E8E3E', '#FF6B35'];
   const SIZES = [2, 4, 8];
   const ZMIN = 0.15, ZMAX = 5;
-  const LEFT = 132, TOPBAR = 72;   // место на экране под инструменты с их цветами и под верхние панели
+  let LEFT = 132, TOPBAR = 72;   // место на экране под инструменты с их цветами и под верхние панели (на телефоне — меньше, см. resize)
   // место для записей под карточкой: у задачи, у раздела теории; если записи подходят к краю, оно растёт само
   const ROOM_T = 360, ROOM_S = 90, GROW = 160, SHEET = 600;
   const SHAPES = { line: 'Отрезок', arrow: 'Стрелка', rect: 'Прямоугольник', ell: 'Эллипс' };
@@ -46,6 +47,7 @@
   let L = null, tasks = [], theory = [], lastIn = {}, blocks = [], cur = 0, store = null;
   let tool = 'pen', shape = 'arrow', color = COLORS[0], size = 1;
   let root, board, col, cv, live, cursor, ctx, lctx, V = { x: 0, y: 0, z: 1 }, vw = 0, vh = 0;
+  let net = null;   // общая доска, см. «общая доска» ниже
   let past = [], future = [], sel = new Set(), fitted = true, els = new Map(), cardSize;
 
   // ---- хранилище: вставленные чистые листы и записи по блокам ----
@@ -59,12 +61,174 @@
   function saveNow() {
     clearTimeout(saveTimer);
     saveTimer = 0;
-    if (!L) return;
+    if (!L || student()) return;   // записи общей доски у ученика хранит только сервер
     Object.keys(store.ink).forEach(k => { if (!store.ink[k].length) delete store.ink[k]; });
     try { localStorage.setItem(key(), JSON.stringify(store)); }
     catch (e) { flash('Не хватает места в браузере: последние записи не сохранились. Скачайте PDF и очистите старые листы.'); }
   }
-  function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
+  function save() { publish(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
+
+  // ---- общая доска ----
+  // net — {id, key (у учителя), by, known: код линии → {k, st} (что уже отправлено или получено), blank, conn, follow, at, late}.
+  // Линии неизменяемы, поэтому своё изменение находим сравнением записей с known; у линии код i и автор b.
+  const student = () => !!(net && !net.key);
+  // ученик стирает и двигает только свои записи
+  const canEdit = st => !student() || !st.b || st.b === net.by;
+  const newId = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), x => (x % 36).toString(36)).join('');
+  function publish() {
+    if (!net || !net.ready) return;
+    const ops = [], seen = new Set();
+    Object.entries(store.ink).forEach(([k, list]) => list.forEach(st => {
+      if (!st.i) { st.i = newId(12); st.b = net.by; }
+      seen.add(st.i);
+      const was = net.known.get(st.i);
+      if (was && was.st === st && was.k === k) return;
+      net.known.set(st.i, { k, st });
+      ops.push({ i: st.i, k, b: st.b, d: { m: st.m, c: st.c, w: st.w, p: st.p } });
+    }));
+    for (const [i, was] of net.known) if (!seen.has(i)) { net.known.delete(i); ops.push({ i, k: was.k, b: was.st.b, d: null }); }
+    if (ops.length) net.conn.push(ops);
+    const blank = JSON.stringify(store.blank);
+    if (net.key && blank !== net.blank) { net.blank = blank; net.conn.setMeta(netMeta()); }
+  }
+  const netMeta = () => ({ lesson: L.board ? null : L.id, ids: L.board ? tasks.map(t => t.id) : [], exam: L.exam, blank: store.blank });
+  // линию прислал другой браузер: рисуем, только если в ней всё на месте
+  const good = d => d && (SHAPES[d.m] || ['pen', 'hl', 'er'].includes(d.m)) && d.w > 0 && d.w <= 100 && (d.m === 'er' || /^#[0-9a-f]{6}$/i.test(d.c))
+    && Array.isArray(d.p) && d.p.length >= 3 && d.p.length % 3 === 0 && d.p.every(Number.isFinite);
+  function receive(ops, first) {
+    if (!net) return;
+    const map = new Map();
+    ops.forEach(o => {
+      if (typeof o.i !== 'string' || typeof o.k !== 'string' || (o.d && !good(o.d))) return;
+      const was = net.known.get(o.i);
+      if (was && o.d && was.k === o.k && JSON.stringify(was.st.p) === JSON.stringify(o.d.p)) return;
+      if (!was && !o.d && !first) return;
+      map.set(o.i, { k: o.k, st: o.d ? { ...o.d, i: o.i, b: o.b } : null });
+    });
+    if (map.size) {
+      // то же изменение — и в шаги отмены: своя отмена не должна убирать чужие записи. Общие массивы шагов остаются общими.
+      const memo = new Map(), fresh = {};
+      map.forEach(({ k, st }) => { if (st) (fresh[k] = fresh[k] || []).push(st); });
+      const patch = ink => {
+        const out = {};
+        new Set([...Object.keys(ink), ...Object.keys(fresh)]).forEach(k => {
+          const list = ink[k] || NONE;
+          let m = memo.get(list);
+          if (!m) memo.set(list, m = {});
+          if (!m[k]) {
+            const add = new Set(fresh[k] || []);
+            let same = !add.size;
+            const next = [];
+            list.forEach(st => {
+              const r = st.i && map.get(st.i);
+              if (!r) { next.push(st); return; }
+              same = false;
+              if (r.st && add.delete(r.st)) next.push(r.st);   // на прежнем месте: порядок линий не меняется
+            });
+            m[k] = same ? list : [...next, ...add];
+          }
+          if (m[k].length || ink[k]) out[k] = m[k];
+        });
+        return out;
+      };
+      store.ink = patch(store.ink);
+      [...past, ...future].forEach(s => { s.ink = patch(s.ink); });
+      if (drag && drag.before) drag.before.ink = patch(drag.before.ink);
+      map.forEach(({ k, st }, i) => { if (st) net.known.set(i, { k, st }); else net.known.delete(i); });
+      sel = new Set([...sel].map(st => (map.has(st.i) ? map.get(st.i).st : st)).filter(Boolean));
+      clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300);
+    }
+    if (first) { net.ready = true; publish(); }
+    if (!map.size) return;
+    // во время рисования столбец не двигаем
+    if (drag) { net.late = true; paint(); } else layout();
+  }
+  const NONE = [];
+  function settle() { if (net && net.late && !drag) { net.late = false; layout(); } }
+  // ученик: учитель вставил или убрал чистый лист
+  function takeMeta(m) {
+    if (!net || !m) return;
+    if (net.meta && JSON.stringify([m.lesson, m.ids]) !== net.meta) { location.reload(); return; }   // учитель добавил задачи
+    net.meta = JSON.stringify([m.lesson, m.ids]);
+    const blank = JSON.stringify(m.blank || {});
+    if (blank === JSON.stringify(store.blank) || drag) return;
+    store.blank = JSON.parse(blank);
+    [...past, ...future].forEach(s => { s.blank = { ...store.blank }; });
+    buildBlocks();
+    layout();
+    if (net.follow) goAt();   // учитель мог уже перейти на новый лист
+  }
+  // ученик идёт за учителем, пока не пролистает сам; кнопка «За учителем» возвращает
+  function takeAt(at) {
+    if (!net || typeof at.k !== 'string' || !Number.isFinite(at.y)) return;
+    net.at = at;
+    if (net.follow && !drag) goAt();
+  }
+  function goAt() {
+    const b = net.at && blocks.find(x => x.key === net.at.k);
+    if (!b) return;
+    V.y = TOPBAR - (b.y + net.at.y) * V.z;
+    follow();
+    apply();
+  }
+  const loose = () => { if (student() && net.follow) { net.follow = false; ui(); } };
+  function toggleFollow() { net.follow = !net.follow; if (net.follow) goAt(); ui(); }
+  function join(o) {
+    net = { id: o.id, key: o.key || null, by: o.key ? 't' : o.by, known: new Map(), blank: '', follow: true, at: null, ready: false, peers: 0, ok: true };
+    const my = net, on = f => (...a) => { if (net === my) f(...a); };
+    net.conn = window.boardLive.connect({
+      id: o.id, key: o.key, by: o.by, meta: o.key ? netMeta() : null,
+      onOps: on(receive), onMeta: on(takeMeta), onAt: on(takeAt),
+      onPeers: on(n => { net.peers = n; ui(); }),
+      onState: on(ok => { if (ok !== net.ok) { net.ok = ok; flash(ok ? 'Связь восстановлена.' : 'Нет связи. Записи отправятся, когда она появится.', !ok); } }),
+      onGone: on(() => { const was = student(); leaveNet(); if (L.share) L.share.forget(); shareBox(); ui(); flash(was ? 'Учитель закрыл эту доску.' : 'Доска для учеников больше не открывается. Создайте новую ссылку.', true); }),
+    });
+    if (o.key) net.blank = JSON.stringify(store.blank);
+  }
+  function leaveNet() { if (net) { net.conn.stop(); net = null; } }
+  // окно «Ученикам» у учителя: ссылка, сколько учеников на доске, закрыть доступ. L.share даёт lesson.js
+  function shareBox(text) {
+    const box = root.querySelector('.cm-share');
+    if (box.hidden) return;
+    const s = L.share, url = net && s.url(net.id);
+    box.innerHTML = text ? `<p>${text}</p>` : !s.key() ? '<p>Чтобы открыть доску ученикам, браузер должен узнать вас. Откройте банк в Телеграме и нажмите там «Доски» или «На доску»: откроется этот сайт, и кнопка заработает. Это нужно один раз на каждом компьютере.</p>'
+      : net ? `<p>По этой ссылке ученик видит ваши записи и пишет сам. Вход не нужен.</p><input readonly value="${esc(url)}" aria-label="Ссылка для ученика">
+        <div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="copy">Скопировать</button><button class="cm-b cm-t" type="button" data-c="unshare">Закрыть доступ</button></div>`
+      : '<p>Ученик откроет эту доску по ссылке, увидит ваши записи и сможет писать сам.</p><div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="mkshare">Создать ссылку</button></div>';
+  }
+  function toggleShare() { const box = root.querySelector('.cm-share'); box.hidden = !box.hidden; shareBox(); ui(); }
+  function makeShare() {
+    const lesson = L;
+    shareBox('Создаю…');
+    window.boardLive.create(L.share.key(), netMeta()).then(r => {
+      if (L !== lesson) return;
+      if (!r.id) {
+        shareBox(r.fail === 401 ? 'Сервер ещё не обновлён: общей доски в нём нет.' : r.fail === 403 ? 'Сервер вас не узнал. Откройте «Доски» из Телеграма ещё раз.' : 'Не получилось создать ссылку. Проверьте интернет и попробуйте ещё раз.');
+        return;
+      }
+      L.share.remember(r.id);
+      join({ id: r.id, key: L.share.key() });
+      shareBox();
+      ui();
+    });
+  }
+  function copyShare(b) {
+    const done = () => { b.textContent = 'Скопировано'; setTimeout(() => { b.textContent = 'Скопировать'; }, 1500); };
+    const i = root.querySelector('.cm-share input');
+    if (navigator.clipboard) navigator.clipboard.writeText(i.value).then(done, () => i.select()); else i.select();
+  }
+  function unShare(b) {
+    if (!armed(b, 'Нажмите ещё раз: ссылка перестанет открываться, а на этом компьютере все записи останутся.')) return;
+    const lesson = L, id = net.id;
+    window.boardLive.close(net.key, id).then(r => {
+      if (L !== lesson || !net || net.id !== id) return;
+      if (r.fail !== undefined && r.fail !== 404) { flash('Не получилось закрыть доступ. Проверьте интернет и попробуйте ещё раз.'); return; }
+      leaveNet();
+      L.share.forget();
+      shareBox();
+      ui();
+    });
+  }
 
   // блоки столбца: {key, id, part, th | t | blank, el, y — где стоит карточка, y0…y1 — вся полоса блока, h}
   function buildBlocks() {
@@ -130,6 +294,8 @@
       <div class="cm-board"><div class="cm-stack"></div><canvas class="cm-cv"></canvas><canvas class="cm-live"></canvas></div>
       <div class="cm-p cm-top">${btn('data-c="close"', 'close', 'Закрыть (Esc)')}<span class="cm-ttl"></span><input class="cm-name" maxlength="80" aria-label="Название доски" title="Название доски: можно изменить" autocomplete="off" hidden></div>
       <div class="cm-p cm-right">
+        <button class="cm-b cm-t" type="button" data-c="share" title="Открыть доску ученикам по ссылке" hidden></button>
+        <button class="cm-b cm-t" type="button" data-c="follow" title="Доска листается вслед за учителем" hidden>За учителем</button>
         <button class="cm-b cm-t" type="button" data-c="ans" title="Ответ (A)">Ответ</button>
         <button class="cm-b cm-t" type="button" data-c="sol" title="Решение (S)">Решение</button>
         <button class="cm-b cm-t" type="button" data-c="pdf" title="Скачать занятие с записями">PDF</button>
@@ -137,6 +303,7 @@
         ${btn('data-c="full"', 'full', 'Во весь экран (F)')}
       </div>
       <div class="cm-ans cm-p" hidden></div>
+      <div class="cm-share cm-p" hidden></div>
       <div class="cm-left">
         <div class="cm-p">
           ${btn('data-tool="sel"', 'sel', 'Выделить и передвинуть (V)')}
@@ -292,11 +459,13 @@
   const blockAt = y => { const i = blocks.findIndex(b => y < b.y1); return i < 0 ? blocks.length - 1 : i; };
 
   // ---- окно на доску ----
-  const fitZ = () => Math.max(ZMIN, Math.min((vw - LEFT - 24) / W, 1.1));
+  const fitZ = () => Math.max(ZMIN, Math.min((vw - LEFT - (vw < 700 ? 8 : 24)) / W, 1.1));
   function resize() {
     const r = board.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (!r.width || !r.height) return;
     vw = r.width; vh = r.height;
+    const phone = window.innerWidth <= 700;
+    LEFT = phone ? 62 : 132; TOPBAR = phone ? 118 : 72;
     [cv, live].forEach(c => { c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); });
     if (fitted) {   // ширина окна сменилась (открыли решение) — подгоняем масштаб, верхняя строка остаётся на месте
       const top = (TOPBAR - V.y) / V.z, z = fitZ();
@@ -318,6 +487,7 @@
   // после прокрутки текущий — блок в верхней трети экрана
   const follow = () => setCur(blockAt((vh * 0.35 - V.y) / V.z));
   function scroll(dx, dy) {
+    loose();
     if (dx) fitted = false;
     V.x -= dx;
     // за начало и конец столбца не уходим дальше, чем на часть экрана
@@ -343,6 +513,7 @@
     root.querySelector('.cm-pct').textContent = Math.round(V.z * 100) + '%';
     paint();
     ui();
+    if (net && net.key && blocks.length) { const b = S(); net.conn.setAt({ k: b.key, y: Math.round((TOPBAR - V.y) / V.z - b.y) }); }
   }
   // колесо листает столбец (Shift — вбок), Ctrl + колесо и щипок тачпада — масштаб к курсору
   function wheel(e) {
@@ -534,23 +705,24 @@
     const d = drag;
     drag = null;
     if (d && d.erased) { store.ink = d.before.ink; save(); }
+    settle();
   }
   function down(e) {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // ползунок анимации не держит клавиши
     if (e.pointerType === 'touch') {
       touches.set(e.pointerId, scr(e));
-      if (touches.size === 2) { cancelDrag(); drag = { pinch: true }; paint(); return; }
+      if (touches.size === 2) { cancelDrag(); loose(); drag = { pinch: true }; paint(); return; }
     }
     if (drag) return;
     try { live.setPointerCapture(e.pointerId); } catch (err) { /* указатель уже отпущен */ }
     const id = e.pointerId, p = world(e), i = blockAt(p[1]), b = blocks[i];
-    if (tool === 'hand' || space || e.button === 1 || e.button === 2) drag = { id, pan: scr(e), v: { ...V } };
+    if (tool === 'hand' || space || e.button === 1 || e.button === 2) loose(), drag = { id, pan: scr(e), v: { ...V } };
     // ластик: кнопка или обратный конец пера (buttons & 32)
     else if (tool === 'er' || e.button === 5 || (e.buttons & 32)) { drag = { id, erase: p, before: snapshot() }; eraseTo(p); }
     else if (tool === 'sel') {
       let hit = null;
-      blocks.forEach(q => { const w = [p[0], p[1] - q.y]; inkOf(q).forEach(st => { if (hits(st, w, w, 6 / V.z)) hit = st; }); });
+      blocks.forEach(q => { const w = [p[0], p[1] - q.y]; inkOf(q).forEach(st => { if (canEdit(st) && hits(st, w, w, 6 / V.z)) hit = st; }); });
       const list = chosen(), f = list.length && frameOf(list);
       const inside = f && p[0] >= f[0] && p[0] <= f[2] && p[1] >= f[1] && p[1] <= f[3];
       if (!inside && !(hit && sel.has(hit))) { sel.clear(); if (hit) sel.add(hit); }
@@ -602,7 +774,7 @@
   }
   function up(e) {
     touches.delete(e.pointerId);
-    if (drag && drag.pinch) { if (!touches.size) drag = null; return; }
+    if (drag && drag.pinch) { if (!touches.size) { drag = null; settle(); } return; }
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
     drag = null;
@@ -615,8 +787,9 @@
     } else if (d.move && (d.dx || d.dy)) moveSel(d.dx, d.dy);
     else if (d.frame) {
       const f = d.frame;
-      blocks.forEach(b => inkOf(b).forEach(st => { const q = boxOf(st); if (st.m !== 'er' && q[0] >= f[0] && q[1] + b.y >= f[1] && q[2] <= f[2] && q[3] + b.y <= f[3]) sel.add(st); }));
+      blocks.forEach(b => inkOf(b).forEach(st => { const q = boxOf(st); if (st.m !== 'er' && canEdit(st) && q[0] >= f[0] && q[1] + b.y >= f[1] && q[2] <= f[2] && q[3] + b.y <= f[3]) sel.add(st); }));
     }
+    settle();
     paint();
     ui();
   }
@@ -625,7 +798,7 @@
     const from = drag.erase;
     drag.erase = p;
     blocks.forEach(b => {
-      const list = inkOf(b), left = list.filter(st => !hits(st, [from[0], from[1] - b.y], [p[0], p[1] - b.y], 8 / V.z));
+      const list = inkOf(b), left = list.filter(st => !canEdit(st) || !hits(st, [from[0], from[1] - b.y], [p[0], p[1] - b.y], 8 / V.z));
       if (left.length === list.length) return;
       store.ink[b.key] = left;
       drag.erased = true;
@@ -658,7 +831,7 @@
   let solOf = null;   // задача, решение которой открыто: при прокрутке панель не меняется
   function toggleAns() {
     const s = S(), el = root.querySelector('.cm-ans');
-    if (!s.t) return;
+    if (!s.t || student()) return;
     el.hidden = !el.hidden;
     if (!el.hidden) el.innerHTML = `Ответ к задаче ${taskNo(s.t)}: <b>${window.taskRender.answerHtml(s.t)}</b>`;
     ui();
@@ -666,7 +839,7 @@
   function closeSol() { solOf = null; root.querySelector('.cm-sol').hidden = true; ui(); }
   function toggleSol() {
     const t = S().t, box = root.querySelector('.cm-sol'), body = box.querySelector('.cm-sol-b');
-    if (!t || t === solOf) { closeSol(); return; }
+    if (!t || t === solOf || student()) { closeSol(); return; }
     solOf = t;
     box.hidden = false;
     box.querySelector('b').textContent = `Решение задачи ${taskNo(t)}`;
@@ -682,7 +855,7 @@
   }
 
   // ---- переходы и чистые листы ----
-  function go(i) { if (i >= 0 && i < blocks.length && !drag) goTo(i); }
+  function go(i) { if (i >= 0 && i < blocks.length && !drag) { loose(); goTo(i); } }
   // «Теория» / «Задачи»: туда в этой части, где были в прошлый раз
   function goPart(part) {
     if (S().part === part) return;
@@ -690,7 +863,7 @@
     go(i >= 0 ? i : blocks.findIndex(b => b.part === part));
   }
   function addBlank() {
-    if (drag) return;
+    if (drag || student()) return;
     const s = S(), after = s.after || s.id;
     remember(snapshot());
     store.blank[after] = (store.blank[after] || 0) + 1;
@@ -935,7 +1108,7 @@
         flash(`Готовлю PDF: ${i + 1} из ${list.length}…`, true);
         await out.add(await pdfBlock(s, css, holder));
       }
-      if (tasks.length) await out.add(await answersBlock(css, holder));
+      if (tasks.length && !student()) await out.add(await answersBlock(css, holder));
       const pages = await out.end();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(makePdf(pages));
@@ -967,14 +1140,21 @@
     root.querySelector('.cm-o-sh').hidden = tool !== 'shape';
     c('undo')[0].disabled = !past.length;
     c('redo')[0].disabled = !future.length;
-    c('clear')[0].disabled = !inkOf(s).length;
+    c('clear')[0].disabled = !inkOf(s).some(canEdit);
     c('prev')[0].disabled = cur === 0;
     c('next')[0].disabled = cur === blocks.length - 1;
-    c('unblank')[0].hidden = !s.after;
+    c('unblank')[0].hidden = !s.after || student();
     root.querySelector('.cm-cnt').textContent = counter();
     blocks.forEach((b, i) => b.el.classList.toggle('cur', i === cur && blocks.length > 1));
     const sol = !root.querySelector('.cm-sol').hidden, right = root.querySelector('.cm-right');
     right.querySelector('[data-c=ans]').disabled = !s.t;
+    // ученику ответы, решения и чистые листы не показываем
+    c('ans')[0].hidden = c('sol')[0].hidden = c('blank')[0].hidden = student();
+    c('follow')[0].hidden = !student();
+    c('follow')[0].setAttribute('aria-pressed', String(student() && net.follow));
+    c('share')[0].hidden = !L.share;
+    c('share')[0].textContent = net && net.peers ? `Ученики: ${net.peers}` : 'Ученикам';
+    c('share')[0].setAttribute('aria-pressed', String(!!net));
     right.querySelector('[data-c=sol]').disabled = !s.t && !sol;
     right.querySelector('[data-c=sol]').setAttribute('aria-pressed', String(sol && (!s.t || s.t === solOf)));
     right.querySelector('[data-c=ans]').setAttribute('aria-pressed', String(!root.querySelector('.cm-ans').hidden));
@@ -1002,8 +1182,8 @@
     else if (d.size) { size = +d.size; ui(); }
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
-      clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: [] }); } },
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: inkOf(S()).filter(st => !canEdit(st)) }); } },
     }[d.c] || (() => {}))();
   }
   function onKey(e) {
@@ -1034,9 +1214,11 @@
 
   // ---- открыть / закрыть ----
   // lesson — урок {id, topic, title, exam} или доска без урока {id, title, exam, board: true, rename, back — адрес после закрытия};
-  // sections — разделы конспекта [{title, html}]
+  // sections — разделы конспекта [{title, html}]; share — у учителя: {key(), url(код), id — уже открытая ученикам, remember(код), forget()};
+  // live — у ученика: {id, by}
   function open(lesson, list, sections) {
     if (L) saveNow();
+    leaveNet();
     if (!root) build();
     L = lesson;
     tasks = list;
@@ -1048,29 +1230,32 @@
     solOf = null;
     cardSize.disconnect();
     els = new Map();
-    loadStore();
+    if (L.live) store = { blank: L.live.blank || {}, ink: {} }; else loadStore();
     cur = 0;
     root.hidden = false;
     document.documentElement.classList.add('cm-open');
     const ttl = root.querySelector('.cm-ttl'), name = root.querySelector('.cm-name');
-    ttl.hidden = !!L.board;
-    name.hidden = !L.board;
+    ttl.hidden = !!L.board && !L.live;
+    name.hidden = !L.board || !!L.live;
     if (L.board) name.value = L.title; else ttl.textContent = `${L.topic}. ${L.title}`;
-    root.querySelector('.cm-ans').hidden = root.querySelector('.cm-sol').hidden = true;
+    if (L.live && L.board) ttl.textContent = L.title;
+    root.querySelector('.cm-share').hidden = root.querySelector('.cm-ans').hidden = root.querySelector('.cm-sol').hidden = true;
     root.classList.remove('with-sol');
     live.classList.remove('pass');
     fitted = true;
     V = { x: LEFT, y: TOPBAR, z: 1 };
+    if (L.live) { color = COLORS[4]; join(L.live); } else if (L.share && L.share.id && L.share.key()) join({ id: L.share.id, key: L.share.key() });
     buildBlocks();
     layout();
     resize();
     goTo(0);
     // учитель открыл режим в браузере (не в Телеграме) — кнопка «Режим занятия» будет видна в его уроках
-    try { localStorage.setItem('cmTeacher', '1'); } catch (e) { /* без хранилища — только по ссылке */ }
+    if (!L.live) try { localStorage.setItem('cmTeacher', '1'); } catch (e) { /* без хранилища — только по ссылке */ }
   }
   function close() {
     if (!root || root.hidden) return;
     if (saveTimer) saveNow();
+    leaveNet();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     root.hidden = true;
     cursor.hidden = true;
@@ -1082,7 +1267,7 @@
     cardSize.disconnect();
     els = new Map();
     col.replaceChildren();
-    if (/^#(class|board)=/.test(location.hash)) location.hash = back;
+    if (/^#(class|board|live)=/.test(location.hash)) location.hash = back;
   }
 
   window.classMode = { open, close, isOpen: () => !!(root && !root.hidden) };

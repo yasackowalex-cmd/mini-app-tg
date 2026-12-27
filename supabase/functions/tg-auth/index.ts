@@ -40,6 +40,10 @@
 //   action "remind_set", on — включить или выключить напоминания бота о серии (миграция 012; в progress — remind, без неё null).
 //   action "skin_set", skin — оформление и награды ученика (считает сайт, web/skin.js; миграция 013). В progress — skin
 //     (без миграции 013 ключа skin в ответе нет), в рейтинге у строки пятым и шестым элементами — значок и рамка ника.
+//   action "board_key" (учитель) — ключ, с которым его браузер вне Телеграма создаёт общие доски.
+//   Общая доска (миграция 015): запрос {"board": ...} без initData, доступ — по длинному случайному коду доски из ссылки.
+//     board "new", key, meta — учитель создаёт доску, ответ {"id"}; board "<код>", ops, since, by, key, meta — записать свои
+//     изменения и получить чужие (boardRoute); с "close": true и ключом учителя — закрыть доску и удалить её записи.
 //   Сообщения боту (вебхук Телеграма, заголовок X-Telegram-Bot-Api-Secret-Token): на /start — приветствие с кнопкой приложения.
 //     Вебхук функция ставит сама (ensureWebhook) при запуске напоминаний и при открытии кабинета учителем.
 //   Напоминания: запрос {"cron": "<секрет CRON_SECRET>"} без initData (его шлёт расписание в базе, notes/supabase/remind.sql)
@@ -120,6 +124,85 @@ async function inviteCode(teacherId: number, secret: string): Promise<string> {
   return hex(await hmac(enc.encode(secret), 'invite:' + teacherId)).slice(0, 12);
 }
 
+// ---- Общая доска ----
+// Ключ учителя для браузера: «<Telegram id>.<подпись>». Подпись — из BOT_TOKEN, поэтому хранить ключ не нужно.
+export async function boardKey(teacherId: number, secret: string): Promise<string> {
+  return teacherId + '.' + hex(await hmac(enc.encode(secret), 'board:' + teacherId)).slice(0, 40);
+}
+// Telegram id учителя по ключу или 0
+async function boardTeacher(key: unknown, teachers: number[], secret: string): Promise<number> {
+  const id = Number(String(key ?? '').split('.')[0]);
+  if (!secret || !teachers.includes(id)) return 0;
+  const want = await boardKey(id, secret), got = String(key);
+  let diff = want.length ^ got.length;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  return diff === 0 ? id : 0;
+}
+const MARKS = ['pen', 'hl', 'line', 'arrow', 'rect', 'ell', 'er'];
+// линия {m, c, w, p: [x, y, нажим, …]} без лишних полей; undefined — испорчена
+function cleanStroke(d: any): any {
+  if (d === null) return null;
+  if (!d || !MARKS.includes(d.m) || !(d.w > 0 && d.w <= 100) || !Array.isArray(d.p) || !d.p.length || d.p.length > 15000 || d.p.length % 3) return undefined;
+  if (!d.p.every((x: unknown) => typeof x === 'number' && Math.abs(x) < 1e6)) return undefined;
+  const c = /^#[0-9a-f]{6}$/i.test(d.c) ? d.c : undefined;
+  return c || d.m === 'er' ? { m: d.m, ...(c ? { c } : {}), w: d.w, p: d.p } : undefined;
+}
+// meta — из чего собран столбец: урок или задачи банка, экзамен, вставленные чистые листы
+function cleanMeta(m: any): any {
+  if (!m || typeof m !== 'object') return null;
+  const blank: Record<string, number> = {};
+  for (const [k, v] of Object.entries(m.blank ?? {}).slice(0, 300)) if (k.length <= 300 && Number.isInteger(v) && (v as number) > 0) blank[k] = Math.min(v as number, 50);
+  return { lesson: typeof m.lesson === 'string' ? m.lesson.slice(0, 40) : null, exam: m.exam === 'ОГЭ' ? 'ОГЭ' : 'ЕГЭ', blank,
+    ids: Array.isArray(m.ids) ? m.ids.filter((x: unknown) => typeof x === 'string' && x.length <= 100).slice(0, 300) : [] };
+}
+export async function boardRoute(body: any, db: any, teachers: number[], secret: string): Promise<[number, unknown]> {
+  const bad: [number, unknown] = [400, { ok: false, error: 'bad request' }];
+  const teacher = body.key ? await boardTeacher(body.key, teachers, secret) : 0;
+  if (body.key && !teacher) return [403, { ok: false, error: 'forbidden' }];
+  if (body.board === 'new') {
+    const meta = cleanMeta(body.meta);
+    if (!teacher) return [403, { ok: false, error: 'forbidden' }];
+    if (!meta) return bad;
+    await db.from('boards').delete().lt('updated_at', new Date(Date.now() - 90 * 864e5).toISOString());
+    const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const { error } = await db.from('boards').insert({ id, teacher_id: teacher, meta });
+    return error ? [500, { ok: false, error: 'db' }] : [200, { ok: true, id }];
+  }
+  const id = String(body.board);
+  if (!/^[0-9a-f]{32}$/.test(id)) return bad;
+  // права учителя — только на своей доске
+  if (teacher) {
+    const { data, error } = await db.from('boards').select('teacher_id').eq('id', id).maybeSingle();
+    if (error) return [500, { ok: false, error: 'db' }];
+    if (!data) return [404, { ok: false, error: 'not found' }];
+    if (Number(data.teacher_id) !== teacher) return [403, { ok: false, error: 'forbidden' }];
+    if (body.close) {
+      const { error: e2 } = await db.from('boards').delete().eq('id', id);
+      return e2 ? [500, { ok: false, error: 'db' }] : [200, { ok: true }];
+    }
+  }
+  const by = teacher ? 't' : String(body.by ?? ''), since = Number(body.since) || 0, raw = body.ops ?? [];
+  if ((!teacher && !/^s[a-z0-9]{8,20}$/.test(by)) || !Array.isArray(raw) || raw.length > 300 || !Number.isSafeInteger(since) || since < 0) return bad;
+  const ops = [];
+  for (const o of raw) {
+    const d = cleanStroke(o?.d);
+    if (d === undefined || !/^[a-z0-9]{6,24}$/.test(o.i) || typeof o.k !== 'string' || !/^(s:|t:|b:|free$)/.test(o.k) || o.k.length > 300) return bad;
+    ops.push({ i: o.i, k: o.k, d });
+  }
+  const { data, error } = await db.rpc('board_sync', { p_id: id, p_teacher: !!teacher, p_by: by, p_since: since, p_ops: ops,
+    p_meta: teacher && body.meta ? cleanMeta(body.meta) : null });
+  if (error) return [500, { ok: false, error: 'db' }];
+  if (!data) return [404, { ok: false, error: 'not found' }];
+  return [200, { ok: true, ...data }];
+}
+// Открытые ключи проекта для Realtime: браузеры обмениваются записями напрямую, не дожидаясь базы.
+// Эти ключи рассчитаны на браузер, к таблицам они доступа не дают (RLS без политик).
+export function publicKeys(anon = '', publishable = ''): string[] {
+  let more: unknown[] = [];
+  try { more = Object.values(JSON.parse(publishable || '{}')); } catch { /* старый проект: только anon */ }
+  return [anon, ...more].filter((k): k is string => typeof k === 'string' && k.length > 20);
+}
+
 // Действия после проверки подписи. db — клиент Supabase с сервисным ключом.
 // Supabase отдаёт не больше 1000 строк за запрос, поэтому длинные списки (попытки) читаем страницами.
 // make() строит запрос заново для каждой страницы; порядок в нём должен быть однозначным (по id).
@@ -165,6 +248,11 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const { error } = await db.from('users').update({ last_name, grade }).eq('tg_id', user.id);
     if (error) return [500, { ok: false, error: 'db' }];
     return [200, { ok: true, profile: { last_name, grade } }];
+  }
+
+  if (action === 'board_key') {
+    if (!isTeacher || !secret) return [403, { ok: false, error: 'forbidden' }];
+    return [200, { ok: true, key: await boardKey(user.id, secret) }];
   }
 
   if (action === 'attempt') {
@@ -862,6 +950,15 @@ if (D) D.serve(async (req: Request) => {
     const webhook = await ensureWebhook(token);
     const [status, res] = await remind(db, teachers, send);
     return json({ ...(res as object), webhook }, status);
+  }
+  // общая доска: ученик открывает её по ссылке в любом браузере, поэтому без initData
+  if (body?.board) {
+    const { createClient } = await import('npm:@supabase/supabase-js@2');
+    const db = createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    const teachers = String(D.env.get('TEACHER_IDS') ?? '').split(',').map(Number).filter(Boolean);
+    const [status, res] = await boardRoute(body, db, teachers, D.env.get('BOT_TOKEN') ?? '');
+    const rt = status === 200 && !Number(body.since) ? { rt: publicKeys(D.env.get('SUPABASE_ANON_KEY'), D.env.get('SUPABASE_PUBLISHABLE_KEYS')) } : {};
+    return json({ ...(res as object), ...rt }, status);
   }
   const initData = String(body?.initData || '');
   const user = await verifyInitData(initData, D.env.get('BOT_TOKEN') ?? '');
