@@ -40,6 +40,8 @@
 //   action "remind_set", on — включить или выключить напоминания бота о серии (миграция 012; в progress — remind, без неё null).
 //   action "skin_set", skin — оформление и награды ученика (считает сайт, web/skin.js; миграция 013). В progress — skin
 //     (без миграции 013 ключа skin в ответе нет), в рейтинге у строки пятым и шестым элементами — значок и рамка ника.
+//   Сообщения боту (вебхук Телеграма, заголовок X-Telegram-Bot-Api-Secret-Token): на /start — приветствие с кнопкой приложения.
+//     Вебхук функция ставит сама (ensureWebhook) при запуске напоминаний и при открытии кабинета учителем.
 //   Напоминания: запрос {"cron": "<секрет CRON_SECRET>"} без initData (его шлёт расписание в базе, notes/supabase/remind.sql)
 //     рассылает от бота сообщение тем, у кого идёт серия дней, а сегодня задач ещё не решено.
 //   Своим ученик становится и когда открывает ДЗ учителя. В кабинете (action "teacher") — mine: [tg_id] и invite: код ссылки.
@@ -754,6 +756,7 @@ export async function remind(db: any, teachers: number[], send: (id: number, tex
       : '🔥 Серия началась. Решите сегодня хотя бы одну задачу, чтобы её продолжить.';
     if (await send(Number(u.tg_id), text)) sent++;
   }
+  // due − sent — те, кому бот написать не смог (не нажимали «Запустить» в боте или заблокировали его)
   return [200, { ok: true, due, sent }];
 }
 
@@ -775,6 +778,51 @@ const botSend = (token: string): Send => (id, text, button) => !token ? Promise.
     body: JSON.stringify({ chat_id: id, text, reply_markup: { inline_keyboard: [[button]] } }),
   }).then(r => r.ok).catch(() => false);
 
+// ---- Бот: приветствие на /start ----
+// Телеграм присылает сообщения боту сюда же (вебхук). Свой ли это запрос, видно по заголовку
+// X-Telegram-Bot-Api-Secret-Token: его значение выводится из BOT_TOKEN, отдельный секрет не нужен.
+// Адрес функции в панели — clever-responder (функция tg-auth создана с этим адресом).
+export const FN_URL = 'https://jbvcqegszgggvlbyccwk.supabase.co/functions/v1/clever-responder';
+export const hookSecret = async (token: string) => hex(await hmac(enc.encode(token), 'webhook')).slice(0, 40);
+export const WELCOME = (name?: string) => `Привет${name ? ', ' + name : ''}! 👋
+
+Это бот для подготовки к ЕГЭ и ОГЭ по физике.
+
+В приложении:
+• задачи из сборников с решениями и подсказками;
+• уроки по темам с конспектами и видео;
+• домашние задания от учителя;
+• пробные варианты с баллами;
+• прогресс по номерам, серия дней и достижения.
+
+Нажмите «Открыть приложение» ниже или кнопку меню рядом с полем ввода.
+Бот будет присылать новые ДЗ и напоминать о серии.`;
+// Ответ на сообщение боту: на /start (и любое другое сообщение в личке) — приветствие с кнопкой приложения.
+export async function onUpdate(upd: any, send: Send): Promise<boolean> {
+  const m = upd?.message;
+  if (!m || m.chat?.type !== 'private' || !m.from?.id) return false;
+  const text = String(m.text || '');
+  if (!text.startsWith('/start') && !text.startsWith('/help')) return false;
+  return send(Number(m.chat.id), WELCOME(m.from.first_name), { text: 'Открыть приложение', web_app: { url: APP_URL } });
+}
+// Вебхук ставится сам: при запуске напоминаний и при открытии кабинета учителем (раз на экземпляр функции).
+let hookChecked = false;
+export async function ensureWebhook(token: string): Promise<string> {
+  if (!token || hookChecked) return 'skip';
+  try {
+    const info = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`).then(r => r.json());
+    if (info?.result?.url === FN_URL) { hookChecked = true; return 'ok'; }
+    const r = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: FN_URL, secret_token: await hookSecret(token), allowed_updates: ['message'] }),
+    }).then(r => r.json());
+    hookChecked = !!r?.ok;
+    return r?.ok ? 'set' : 'error';
+  } catch {
+    return 'error';
+  }
+}
+
 // Ученик становится «своим» для учителя. Повторная запись ничего не меняет (источник остаётся первым).
 async function addMine(db: any, teacher_id: number, tg_id: number, source: string): Promise<boolean> {
   const { error } = await db.from('my_students').upsert({ teacher_id, tg_id, source },
@@ -794,6 +842,13 @@ if (D) D.serve(async (req: Request) => {
   } catch {
     return json({ ok: false, error: 'bad request' }, 400);
   }
+  // сообщение боту от Телеграма (вебхук): отвечаем всегда 200, иначе Телеграм будет повторять
+  const hook = req.headers.get('x-telegram-bot-api-secret-token');
+  if (hook) {
+    const token = D.env.get('BOT_TOKEN') ?? '';
+    if (token && hook === await hookSecret(token)) await onUpdate(body, botSend(token));
+    return new Response('ok');
+  }
   // расписание в базе (напоминания о серии): вместо initData — секрет CRON_SECRET
   if (body?.cron) {
     const key = D.env.get('CRON_SECRET') ?? '', token = D.env.get('BOT_TOKEN') ?? '';
@@ -804,8 +859,9 @@ if (D) D.serve(async (req: Request) => {
     // кнопка под сообщением открывает приложение; кто не запускал бота или заблокировал его — пропускаем
     const bs = botSend(token);
     const send = (id: number, text: string) => bs(id, text, { text: 'Решить задачу', web_app: { url: APP_URL } });
+    const webhook = await ensureWebhook(token);
     const [status, res] = await remind(db, teachers, send);
-    return json(res, status);
+    return json({ ...(res as object), webhook }, status);
   }
   const initData = String(body?.initData || '');
   const user = await verifyInitData(initData, D.env.get('BOT_TOKEN') ?? '');
@@ -816,6 +872,7 @@ if (D) D.serve(async (req: Request) => {
   const { createClient } = await import('npm:@supabase/supabase-js@2');
   const db = createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
   const teachers = fresh ? String(D.env.get('TEACHER_IDS') ?? '').split(',').map(Number).filter(Boolean) : [];
+  if (body.action === 'teacher' && teachers.includes(user.id)) await ensureWebhook(D.env.get('BOT_TOKEN') ?? '');
   const [status, res] = await route(body, user, db, teachers, D.env.get('BOT_TOKEN') ?? '', botSend(D.env.get('BOT_TOKEN') ?? ''));
   return json(res, status);
 });
