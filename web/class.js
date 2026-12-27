@@ -3,6 +3,7 @@
 // ответ и решение по кнопке. Та же доска открывается без урока: с задачами из подборки или пустая.
 // Устройство доски — как в привычных онлайн-досках: инструменты слева, переходы внизу, масштаб справа внизу;
 // колесо мыши листает столбец, Ctrl + колесо — масштаб к курсору, правая кнопка / пробел / «Рука» — двигать доску.
+// На доске ученика каждое занятие (блок с датой) — свой столбец, новые добавляются справа.
 // Записи хранятся по блокам столбца в координатах блока (карточка шириной W стоит в точке 0,0). Место блока в столбце
 // считает layout(), поэтому записи не съезжают относительно текста, если соседние блоки стали длиннее или добавились.
 // Экран — окно {x, y, z} на доску. Записи лежат в этом браузере (localStorage, ключ cm:<урок или доска>).
@@ -14,9 +15,10 @@
 
   const W = 1100;               // ширина карточки задачи на доске
   const COLORS = ['#1B1F3B', '#0066FF', '#E53935', '#1E8E3E', '#FF6B35'];
-  const SIZES = [2, 4, 8];
+  const THICK = { pen: [1, 24, 4], hl: [6, 60, 24], shape: [1, 24, 4] };   // толщина линии: от, до, сначала; у каждого инструмента своя
   const ZMIN = 0.15, ZMAX = 5;
   let LEFT = 132, TOPBAR = 72;   // место на экране под инструменты с их цветами и под верхние панели (на телефоне — меньше, см. resize)
+  const ROOM_R = 300, ROOM_L = 100;   // между столбцами занятий: место для записей справа от одного и слева от следующего
   // место для записей под карточкой: у задачи, у раздела теории; если записи подходят к краю, оно растёт само
   const ROOM_T = 360, ROOM_S = 90, GROW = 160, SHEET = 600;
   const SHAPES = { line: 'Отрезок', arrow: 'Стрелка', rect: 'Прямоугольник', ell: 'Эллипс' };
@@ -45,7 +47,9 @@
   };
 
   let L = null, tasks = [], theory = [], lastIn = {}, blocks = [], cur = 0, store = null;
-  let tool = 'pen', shape = 'arrow', color = COLORS[0], size = 1;
+  let tool = 'pen', shape = 'arrow', color = COLORS[0];
+  const thick = Object.fromEntries(Object.entries(THICK).map(([k, v]) => [k, v[2]]));
+  try { const t = JSON.parse(localStorage.getItem('cmThick')) || {}; Object.entries(THICK).forEach(([k, v]) => { if (t[k] >= v[0] && t[k] <= v[1]) thick[k] = t[k]; }); } catch (e) { /* толщина по умолчанию */ }
   let root, board, col, cv, live, cursor, ctx, lctx, V = { x: 0, y: 0, z: 1 }, vw = 0, vh = 0;
   let nums = new Map(), openNo = 0;
   let net = null;   // общая доска, см. «общая доска» ниже
@@ -201,8 +205,9 @@
   function goAt() {
     const b = net.at && blocks.find(x => x.key === net.at.k);
     if (!b) return;
+    aimX(b);
     V.y = TOPBAR - (b.y + net.at.y) * V.z;
-    follow();
+    setCur(blocks.indexOf(b));   // тот же блок, что у учителя
     apply();
   }
   const loose = () => { if (student() && net.follow) { net.follow = false; ui(); } };
@@ -212,14 +217,59 @@
     const my = net, on = f => (...a) => { if (net === my) f(...a); };
     net.conn = window.boardLive.connect({
       id: o.id, key: o.key, by: o.by, meta: o.key ? netMeta() : null,
-      onOps: on(receive), onMeta: on(takeMeta), onAt: on(takeAt),
+      onOps: on(receive), onMeta: on(takeMeta), onAt: on(takeAt), onCur: on(takeCur),
       onPeers: on(n => { net.peers = n; ui(); }),
       onState: on(ok => { if (ok !== net.ok) { net.ok = ok; flash(ok ? 'Связь восстановлена.' : 'Нет связи. Записи отправятся, когда она появится.', !ok); } }),
       onGone: on(() => { const was = student(); leaveNet(); if (L.share) L.share.forget(); shareBox(); ui(); flash(was ? 'Учитель закрыл эту доску.' : 'Доска для учеников больше не открывается. Создайте новую ссылку.', true); }),
     });
     if (o.key) net.sent = JSON.stringify(netMeta());
   }
-  function leaveNet() { if (net) { net.conn.stop(); net = null; } }
+  function leaveNet() { if (net) { net.conn.stop(); net = null; [...curs.keys()].forEach(dropCur); } }
+
+  // ---- курсоры друг друга: место — в координатах блока, поэтому масштаб и окно у каждого могут быть свои ----
+  const curs = new Map();   // код участника → {el, k, x, y, timer}
+  let myPtr = null, mySent = '';
+  function sendCur() {
+    if (!net) return;
+    let c = null;
+    if (myPtr && blocks.length) {
+      const [x, y] = world(myPtr), b = blocks[blockAt(x, y)];
+      c = { k: b.key, x: Math.round(x - b.x), y: Math.round(y - b.y) };
+    }
+    const s = JSON.stringify(c);
+    if (s !== mySent) { mySent = s; net.conn.setCur(c); }
+  }
+  function trackCur(e) {
+    const on = e.target === live && e.type !== 'pointerleave' && !(e.pointerType === 'touch' && /up|cancel/.test(e.type));
+    myPtr = on ? { clientX: e.clientX, clientY: e.clientY } : null;
+    sendCur();
+  }
+  function dropCur(id) { const c = curs.get(id); if (c) { clearTimeout(c.timer); c.el.remove(); curs.delete(id); } }
+  function takeCur(id, p) {
+    if (!p) { dropCur(id); return; }
+    if (typeof p.k !== 'string' || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+    let c = curs.get(id);
+    if (!c) {
+      if (curs.size >= 8) return;
+      const used = [...curs.values()].map(x => x.color), color = id === 't' ? '#0052CC' : ['#E4572E', '#1E8E3E', '#8E24AA', '#B26A00'].find(x => !used.includes(x)) || '#E4572E';
+      const el = document.createElement('div');
+      el.className = 'cm-peer';
+      el.innerHTML = `<svg width="24" height="26" viewBox="0 0 24 26"><path d="M3 2v18l4.8-4.4 3.2 7.4 3.2-1.4-3.2-7.200H18z" fill="${color}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg><span style="background:${color}">${id === 't' ? 'Учитель' : 'Ученик'}</span>`;
+      board.appendChild(el);
+      curs.set(id, c = { el, color });
+    }
+    const jump = c.k !== p.k;
+    Object.assign(c, { k: p.k, x: p.x, y: p.y });
+    c.el.classList.toggle('glide', !jump);
+    placeCur(c);
+    clearTimeout(c.timer);
+    c.timer = setTimeout(() => dropCur(id), 30000);   // давно не двигался
+  }
+  function placeCur(c) {
+    const b = blocks.find(x => x.key === c.k);
+    c.el.hidden = !b;
+    if (b) c.el.style.transform = `translate(${V.x + (b.x + c.x) * V.z}px,${V.y + (b.y + c.y) * V.z}px)`;
+  }
   // окно «Ученикам» у учителя: ссылка, сколько учеников на доске, закрыть доступ. L.share даёт lesson.js
   function shareBox(text) {
     const box = root.querySelector('.cm-share');
@@ -331,7 +381,7 @@
     layout();
     // изменение не на экране — показываем его
     const list = blocks.filter(b => (was[b.key] || []).length !== inkOf(b).length || inkOf(b).some((st, i) => st !== was[b.key][i]));
-    if (list.length && !list.some(b => b.y1 * V.z + V.y > TOPBAR && b.y0 * V.z + V.y < vh - 60)) goTo(blocks.indexOf(list[0]));
+    if (list.length && !list.some(b => b.y1 * V.z + V.y > TOPBAR && b.y0 * V.z + V.y < vh - 60 && (b.x + W) * V.z + V.x > LEFT && b.x * V.z + V.x < vw - 60)) goTo(blocks.indexOf(list[0]));
   }
 
   // ---- разметка ----
@@ -372,7 +422,7 @@
       </div>
       <div class="cm-p cm-opt">
         <div class="cm-o-sh">${Object.entries(SHAPES).map(([k, v]) => btn(`data-shape="${k}"`, k, v)).join('')}</div>
-        <div class="cm-o-sz">${SIZES.map((s, i) => `<button class="cm-b" type="button" data-size="${i}" title="Толщина ${i + 1}"><i style="width:${s * 1.6 + 3}px;height:${s * 1.6 + 3}px"></i></button>`).join('')}</div>
+        <div class="cm-o-sz"><span><i></i></span><input type="range" step="1" aria-label="Толщина линии" title="Толщина линии"></div>
         <div class="cm-o-col">${COLORS.map((c, i) => `<button class="cm-b cm-col" type="button" data-color="${c}" title="Цвет (${i + 1})"><i style="background:${c}"></i></button>`).join('')}</div>
       </div>
       <div class="cm-p cm-pages">
@@ -400,7 +450,8 @@
     root.addEventListener('pointermove', passThrough, true);
     root.addEventListener('pointermove', moveCursor);
     root.addEventListener('pointerdown', moveCursor);
-    document.documentElement.addEventListener('pointerleave', () => { cursor.hidden = true; });
+    document.documentElement.addEventListener('pointerleave', e => { cursor.hidden = true; if (L) trackCur(e); });
+    ['pointermove', 'pointerdown', 'pointerup', 'pointercancel'].forEach(t => root.addEventListener(t, trackCur));
     new ResizeObserver(() => { if (L) resize(); }).observe(board);
     // загрузились рисунки или шрифт — карточка стала выше, соседние блоки сдвигаются
     cardSize = new ResizeObserver(() => { if (L) layout(); });
@@ -408,6 +459,9 @@
       const v = e.target.value.trim();
       if (v && L) { L.title = v; L.rename(v); } else if (L) e.target.value = L.title;
     });
+    const sz = q('.cm-o-sz input');
+    sz.addEventListener('input', () => { thick[tool] = +sz.value; ui(); });
+    sz.addEventListener('change', () => { sz.blur(); try { localStorage.setItem('cmThick', JSON.stringify(thick)); } catch (e) { /* запомнится до закрытия страницы */ } });   // blur — чтобы дальше работали клавиши
     q('.cm-name').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); });
     document.addEventListener('keydown', onKey);
     document.addEventListener('keyup', e => { if (e.code === 'Space') { space = false; ui(); } });
@@ -490,29 +544,47 @@
   }
 
   // ---- столбец ----
-  // границы записей блока по вертикали
+  // границы записей блока: сверху, снизу, слева, справа
   function inkSpan(b) {
-    let a = Infinity, z = -Infinity;
-    inkOf(b).forEach(st => { if (st.m !== 'er' && st.p.length) { const q = boxOf(st); a = Math.min(a, q[1]); z = Math.max(z, q[3]); } });
-    return [a, z];
+    let a = Infinity, z = -Infinity, l = Infinity, r = -Infinity;
+    inkOf(b).forEach(st => { if (st.m !== 'er' && st.p.length) { const q = boxOf(st); a = Math.min(a, q[1]); z = Math.max(z, q[3]); l = Math.min(l, q[0]); r = Math.max(r, q[2]); } });
+    return [a, z, l, r];
   }
   function layout() {
-    const a = S(), was = a.y, hs = blocks.map(b => b.blank ? 0 : b.el.offsetHeight);
-    let y = 0;
+    const a = S(), was = a.y, wasX = a.x, hs = blocks.map(b => b.blank ? 0 : b.el.offsetHeight);
+    let y = 0, c = null;
+    cols = [];
     blocks.forEach((b, i) => {
-      const [top, bottom] = inkSpan(b), up = Math.max(0, 20 - top);
+      const [top, bottom, l, r] = inkSpan(b), up = Math.max(0, 20 - top);
       b.h = b.blank ? Math.max(b.free && !tasks.length ? 1600 : SHEET, bottom + (b.free && !tasks.length ? 1000 : GROW)) : hs[i];
+      if (!c || b.head === 'day') { cols.push(c = { from: i, l: 0, r: W }); y = 0; }   // новое занятие — новый столбец
+      c.to = i;
+      c.l = Math.min(c.l, l); c.r = Math.max(c.r, r);
       b.y0 = y;
       b.y = y + up;
       y = b.y1 = b.y + Math.max(b.h + (b.blank || b.head ? 40 : b.th ? ROOM_S : ROOM_T), bottom + GROW);
       b.el.style.top = b.y + 'px';
       if (b.blank) b.el.style.height = b.h + 'px';
     });
+    // столбцы: край x1 — середина промежутка, записи до него относятся к этому столбцу, и промежуток растёт вместе с ними
+    let x1 = 0;
+    cols.forEach((q, n) => {
+      const x = n ? x1 + Math.max(ROOM_L, 40 - q.l) : 0;
+      x1 = q.x1 = x + q.r + ROOM_R;
+      for (let i = q.from; i <= q.to; i++) { blocks[i].x = x; blocks[i].el.style.left = x + 'px'; }
+    });
     // текущий блок остаётся на экране там же, раздвигаются соседние
-    if (was !== undefined) V.y -= (a.y - was) * V.z;
+    if (was !== undefined) { V.x -= (a.x - wasX) * V.z; V.y -= (a.y - was) * V.z; }
     apply();
   }
-  const blockAt = y => { const i = blocks.findIndex(b => y < b.y1); return i < 0 ? blocks.length - 1 : i; };
+  let cols = [];   // столбцы: {from, to — номера блоков, x1 — правый край}
+  const colAt = x => cols.find(c => x < c.x1) || cols[cols.length - 1];
+  function blockAt(x, y) {
+    const c = colAt(x);
+    let i = c.from;
+    while (i < c.to && y >= blocks[i].y1) i++;
+    return i;
+  }
 
   // ---- окно на доску ----
   const fitZ = () => Math.max(ZMIN, Math.min((vw - LEFT - (vw < 700 ? 8 : 24)) / W, 1.1));
@@ -525,12 +597,15 @@
     [cv, live].forEach(c => { c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); });
     if (fitted) {   // ширина окна сменилась (открыли решение) — подгоняем масштаб, верхняя строка остаётся на месте
       const top = (TOPBAR - V.y) / V.z, z = fitZ();
-      V = { x: LEFT, y: TOPBAR - top * z, z };
+      V = { x: LEFT - (S().x || 0) * z, y: TOPBAR - top * z, z };
     }
     apply();
   }
   // начало блока — под верхними панелями
+  // по горизонтали — на столбец блока b: при подогнанном масштабе ровно, иначе на столько же, на сколько сдвинут текущий
+  function aimX(b) { V.x = fitted ? LEFT - b.x * V.z : V.x - (b.x - S().x) * V.z; }
   function goTo(i) {
+    aimX(blocks[i]);
     V.y = TOPBAR - blocks[i].y * V.z;
     setCur(i);
     apply();
@@ -540,14 +615,16 @@
     V = { x: LEFT, y: 0, z: fitZ() };
     goTo(cur);
   }
-  // после прокрутки текущий — блок в верхней трети экрана
-  const follow = () => setCur(blockAt((vh * 0.35 - V.y) / V.z));
+  // после прокрутки текущий — блок в верхней трети экрана, посередине
+  const midX = () => ((LEFT + vw) / 2 - V.x) / V.z;
+  const follow = () => setCur(blockAt(midX(), (vh * 0.35 - V.y) / V.z));
   function scroll(dx, dy) {
     loose();
     if (dx) fitted = false;
     V.x -= dx;
-    // за начало и конец столбца не уходим дальше, чем на часть экрана
-    const end = blocks[blocks.length - 1].y1 * V.z;
+    // за начало и конец столбцов на экране не уходим дальше, чем на часть экрана
+    const seen = cols.filter(c => c.x1 * V.z + V.x > LEFT && blocks[c.from].x * V.z + V.x < vw);
+    const end = Math.max(...(seen.length ? seen : [colAt(midX())]).map(c => blocks[c.to].y1)) * V.z;
     V.y = Math.max(Math.min(TOPBAR, vh * 0.7 - end), Math.min(TOPBAR, V.y - dy));
     follow();
     apply();
@@ -569,6 +646,8 @@
     root.querySelector('.cm-pct').textContent = Math.round(V.z * 100) + '%';
     paint();
     ui();
+    curs.forEach(c => { c.el.classList.remove('glide'); placeCur(c); });
+    sendCur();   // лист уехал из-под курсора
     if (net && net.key && blocks.length) { const b = S(); net.conn.setAt({ k: b.key, y: Math.round((TOPBAR - V.y) / V.z - b.y) }); }
   }
   // колесо листает столбец (Shift — вбок), Ctrl + колесо и щипок тачпада — масштаб к курсору
@@ -712,9 +791,9 @@
     blocks.forEach(b => {
       const list = inkOf(b);
       if (!list.length) return;
-      const view = [x1, y1 - b.y, x2, y2 - b.y];
+      const view = [x1 - b.x, y1 - b.y, x2 - b.x, y2 - b.y];
       ctx.save();
-      ctx.translate(0, b.y);
+      ctx.translate(b.x, b.y);
       list.forEach(st => {
         if (off && sel.has(st)) { ctx.save(); ctx.translate(drag.dx, drag.dy); drawStroke(ctx, st); ctx.restore(); }
         else if (cross(boxOf(st), view)) drawStroke(ctx, st);
@@ -724,10 +803,10 @@
   }
   // выделенные штрихи: [[блок, штрих], …] и их общая рамка на доске
   const chosen = () => sel.size ? blocks.flatMap(b => inkOf(b).filter(st => sel.has(st)).map(st => [b, st])) : [];
-  const frameOf = list => union(list.map(([b, st]) => { const q = boxOf(st); return [q[0], q[1] + b.y, q[2], q[3] + b.y]; }));
+  const frameOf = list => union(list.map(([b, st]) => { const q = boxOf(st); return [q[0] + b.x, q[1] + b.y, q[2] + b.x, q[3] + b.y]; }));
   function paintLive() {
     begin(lctx, live);
-    if (drag && drag.st) { lctx.save(); lctx.translate(0, drag.b.y); drawStroke(lctx, drag.st); lctx.restore(); }
+    if (drag && drag.st) { lctx.save(); lctx.translate(drag.b.x, drag.b.y); drawStroke(lctx, drag.st); lctx.restore(); }
     lctx.strokeStyle = '#0066FF';
     lctx.lineWidth = 1.5 / V.z;
     if (drag && drag.frame) {
@@ -753,7 +832,7 @@
   const r1 = v => Math.round(v * 10) / 10;
   // точка штриха в координатах блока b
   function pt(e, b) {
-    const w = world(e), x = w[0], y = w[1] - b.y;
+    const w = world(e), x = w[0] - b.x, y = w[1] - b.y;
     // у пера без нажима (драйвер без Windows Ink) pressure бывает 0 при касании — считаем средним
     return [r1(x), r1(y), Math.round((e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5) * 100) / 100];
   }
@@ -772,22 +851,22 @@
     }
     if (drag) return;
     try { live.setPointerCapture(e.pointerId); } catch (err) { /* указатель уже отпущен */ }
-    const id = e.pointerId, p = world(e), i = blockAt(p[1]), b = blocks[i];
+    const id = e.pointerId, p = world(e), i = blockAt(p[0], p[1]), b = blocks[i];
     if (tool === 'hand' || space || e.button === 1 || e.button === 2) loose(), drag = { id, pan: scr(e), v: { ...V } };
     // ластик: кнопка или обратный конец пера (buttons & 32)
     else if (tool === 'er' || e.button === 5 || (e.buttons & 32)) { drag = { id, erase: p, before: snapshot() }; eraseTo(p); }
     else if (tool === 'sel') {
       let hit = null;
-      blocks.forEach(q => { const w = [p[0], p[1] - q.y]; inkOf(q).forEach(st => { if (canEdit(st) && hits(st, w, w, 6 / V.z)) hit = st; }); });
+      blocks.forEach(q => { const w = [p[0] - q.x, p[1] - q.y]; inkOf(q).forEach(st => { if (canEdit(st) && hits(st, w, w, 6 / V.z)) hit = st; }); });
       const list = chosen(), f = list.length && frameOf(list);
       const inside = f && p[0] >= f[0] && p[0] <= f[2] && p[1] >= f[1] && p[1] <= f[3];
       if (!inside && !(hit && sel.has(hit))) { sel.clear(); if (hit) sel.add(hit); }
       drag = sel.size ? { id, move: p, dx: 0, dy: 0 } : { id, from: p, frame: [...p, ...p] };
       paint();
-    } else if (tool === 'shape') { const a = pt(e, b); a[2] = 0.5; setCur(i); drag = { id, b, st: { m: shape, c: color, w: SIZES[size], p: [...a, ...a] } }; }
+    } else if (tool === 'shape') { const a = pt(e, b); a[2] = 0.5; setCur(i); drag = { id, b, st: { m: shape, c: color, w: thick.shape, p: [...a, ...a] } }; }
     else {
       setCur(i);
-      drag = { id, b, st: { m: tool, c: color, w: tool === 'hl' ? SIZES[size] * 4 + 8 : SIZES[size], p: pt(e, b) } };
+      drag = { id, b, st: { m: tool, c: color, w: thick[tool], p: pt(e, b) } };
       paintLive();
     }
     ui();
@@ -812,7 +891,7 @@
     if (drag.move) { drag.dx = p[0] - drag.move[0]; drag.dy = p[1] - drag.move[1]; paint(); return; }
     if (drag.frame) { const f = drag.from; drag.frame = [Math.min(f[0], p[0]), Math.min(f[1], p[1]), Math.max(f[0], p[0]), Math.max(f[1], p[1])]; paint(); return; }
     if (SHAPES[drag.st.m]) {
-      let x = p[0], y = p[1] - drag.b.y;
+      let x = p[0] - drag.b.x, y = p[1] - drag.b.y;
       const [x0, y0] = drag.st.p;
       if (e.shiftKey) {   // Shift: ровные углы через 15°, квадрат, круг
         if (drag.st.m === 'line' || drag.st.m === 'arrow') { const d = Math.hypot(x - x0, y - y0), a = Math.round(Math.atan2(y - y0, x - x0) / (Math.PI / 12)) * Math.PI / 12; x = x0 + d * Math.cos(a); y = y0 + d * Math.sin(a); }
@@ -844,7 +923,7 @@
     } else if (d.move && (d.dx || d.dy)) moveSel(d.dx, d.dy);
     else if (d.frame) {
       const f = d.frame;
-      blocks.forEach(b => inkOf(b).forEach(st => { const q = boxOf(st); if (st.m !== 'er' && canEdit(st) && q[0] >= f[0] && q[1] + b.y >= f[1] && q[2] <= f[2] && q[3] + b.y <= f[3]) sel.add(st); }));
+      blocks.forEach(b => inkOf(b).forEach(st => { const q = boxOf(st); if (st.m !== 'er' && canEdit(st) && q[0] + b.x >= f[0] && q[1] + b.y >= f[1] && q[2] + b.x <= f[2] && q[3] + b.y <= f[3]) sel.add(st); }));
     }
     settle();
     paint();
@@ -883,7 +962,7 @@
     const from = drag.erase;
     drag.erase = p;
     blocks.forEach(b => {
-      const list = inkOf(b), left = list.filter(st => !canEdit(st) || !hits(st, [from[0], from[1] - b.y], [p[0], p[1] - b.y], 8 / V.z));
+      const list = inkOf(b), left = list.filter(st => !canEdit(st) || !hits(st, [from[0] - b.x, from[1] - b.y], [p[0] - b.x, p[1] - b.y], 8 / V.z));
       if (left.length === list.length) return;
       store.ink[b.key] = left;
       drag.erased = true;
@@ -893,9 +972,9 @@
   }
   // перенесённые записи принадлежат тому блоку, на который их положили
   function moveSel(dx, dy) {
-    const list = chosen(), f = frameOf(list), to = blocks[blockAt((f[1] + f[3]) / 2 + dy)], patch = {}, next = new Set();
+    const list = chosen(), f = frameOf(list), to = blocks[blockAt((f[0] + f[2]) / 2 + dx, (f[1] + f[3]) / 2 + dy)], patch = {}, next = new Set();
     list.forEach(([b, st]) => {
-      const n = shifted(st, dx, dy + b.y - to.y), arr = patch[b.key] || (patch[b.key] = [...inkOf(b)]);
+      const n = shifted(st, dx + b.x - to.x, dy + b.y - to.y), arr = patch[b.key] || (patch[b.key] = [...inkOf(b)]);
       next.add(n);
       if (b === to) { arr[arr.indexOf(st)] = n; return; }
       arr.splice(arr.indexOf(st), 1);
@@ -1242,7 +1321,11 @@
     on('[data-tool]', d => d.tool === tool);
     on('[data-shape]', d => d.shape === shape);
     on('[data-color]', d => d.color === color);
-    on('[data-size]', d => +d.size === size);
+    if (THICK[tool]) {
+      const [a, z] = THICK[tool], inp = root.querySelector('.cm-o-sz input'), dot = root.querySelector('.cm-o-sz i'), d = 3 + thick[tool] * 27 / z;
+      inp.min = a; inp.max = z; inp.value = thick[tool];
+      dot.style.cssText = `width:${d}px;height:${d}px;background:${color};opacity:${tool === 'hl' ? 0.4 : 1}`;
+    }
     on('[data-part]', d => d.part === s.part);
     root.querySelector('.cm-parts').hidden = !theory.length || !tasks.length;
     root.querySelector('.cm-opt').hidden = !['pen', 'hl', 'shape'].includes(tool);
@@ -1293,7 +1376,6 @@
     else if (d.part) goPart(d.part);
     else if (d.shape) { shape = d.shape; ui(); }
     else if (d.color) setColor(d.color);
-    else if (d.size) { size = +d.size; ui(); }
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
       undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
@@ -1373,6 +1455,7 @@
     if (!L.live) try { localStorage.setItem('cmTeacher', '1'); } catch (e) { /* без хранилища — только по ссылке */ }
   }
   function close() {
+    myPtr = null;
     openNo++;
     if (!root || root.hidden) return;
     if (saveTimer) saveNow();
