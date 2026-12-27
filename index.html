@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=PT+Sans:ital,wght@0,400;0,700;1,400&display=swap">
 <link rel="stylesheet" href="web/katex/katex.min.css?v=260143a6">
-<link rel="stylesheet" href="web/style.css?v=cd390f9b">
+<link rel="stylesheet" href="web/style.css?v=ff19e5f3">
 <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="web/skin.js?v=2b13dc07"></script>
 </head>
@@ -112,7 +112,9 @@
     <div class="summary"><span id="count"></span> <button id="reset" type="button" class="link">Сбросить фильтры</button>
       <button id="pick-all" type="button" class="link" hidden></button>
       <button id="fav-open" type="button" class="link fav-link" hidden></button>
-      <button id="err-open" type="button" class="link err-link" hidden></button></div>
+      <button id="err-open" type="button" class="link err-link" hidden></button>
+      <button id="boards-open" type="button" class="link" hidden>Доски</button></div>
+    <div id="boards" class="boards" hidden></div>
   </section>
 
   <div id="viewbar" class="viewbar" hidden><span id="view-title"></span> <button id="view-close" type="button" class="link">Ко всем задачам</button></div>
@@ -128,6 +130,7 @@
   <div class="wrap">
     <span id="pick-count"></span>
     <a id="pick-open" class="btn solid" target="_blank" rel="noopener">Открыть для печати</a>
+    <button id="pick-board" type="button" class="btn solid" hidden>На доску</button>
     <button id="pick-clear" type="button" class="link">Очистить</button>
     <button id="hw-new" type="button" class="btn solid orange" hidden>Задать как ДЗ</button>
   </div>
@@ -145,10 +148,10 @@
 <script src="web/render.js?v=b6019615"></script>
 <!-- анимации уроков: lesson.js подгружает web/anim.js, только когда они есть в уроке (адрес с хешем ставит build_bank.py) -->
 <template id="anim-src"><script src="web/anim.js?v=e526f823"></script></template>
-<template id="class-src"><script src="web/class.js?v=33ed4625"></script></template>
-<script src="web/lesson.js?v=ad1026f8"></script>
+<template id="class-src"><script src="web/class.js?v=6fa9551c"></script></template>
+<script src="web/lesson.js?v=b93c6a3d"></script>
 <script src="web/ref.js?v=897ea35d"></script>
-<script src="web/app.js?v=62eb0afc"></script>
+<script src="web/app.js?v=2dcca7b6"></script>
 <script src="web/ach.js?v=272567bf"></script>
 <script src="web/hw.js?v=0fe08fb4"></script>
 <script src="web/teacher.js?v=6913a646"></script>
