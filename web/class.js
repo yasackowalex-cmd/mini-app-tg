@@ -280,6 +280,65 @@
         <div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="copy">Скопировать</button><button class="cm-b cm-t" type="button" data-c="unshare">Закрыть доступ</button></div>`
       : '<p>Ученик откроет эту доску по ссылке, увидит ваши записи и сможет писать сам.</p><div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="mkshare">Создать ссылку</button></div>';
   }
+  // ---- работа на занятии: доска ученика связана с учеником из приложения (L.who, lesson.js), у задачи — итог ----
+  // «Сам», «С подсказкой», «Не решил» уходят в журнал ответов ученика (сервер board "mark"), оттуда — в статистику и отчёт
+  let whoList = null, pendMark = null;
+  function toggleWho() { const box = root.querySelector('.cm-whobox'); box.hidden = !box.hidden; if (!box.hidden) whoBox(); ui(); }
+  function whoBox(text) {
+    const box = root.querySelector('.cm-whobox'), w = L.who;
+    if (box.hidden) return;
+    if (text || !w.key()) {
+      box.innerHTML = `<p>${text || 'Чтобы связать доску с учеником, браузер должен узнать вас. Откройте банк в Телеграме и нажмите там «Доски» или «На доску». Это нужно один раз на каждом компьютере.'}</p>`;
+      return;
+    }
+    if (!whoList) {
+      box.innerHTML = '<p>Загружаю учеников…</p>';
+      const lesson = L;
+      window.boardLive.req({ board: 'students', key: w.key() }).then(r => {
+        if (L !== lesson) return;
+        if (!r.students) { whoBox(r.fail === 400 || r.fail === 401 ? 'Сервер ещё не обновлён: обновите код функции в Supabase.' : r.fail === 403 ? 'Сервер вас не узнал. Откройте «Доски» из Телеграма ещё раз.' : 'Не получилось загрузить учеников. Проверьте интернет.'); return; }
+        whoList = r.students;
+        whoBox();
+      });
+      return;
+    }
+    // сначала похожие на название доски, потом свои, потом остальные
+    const t = (L.title || '').toLowerCase().split(/\s+/).filter(x => x.length > 2), hit = n => t.some(x => n.toLowerCase().includes(x)) ? 1 : 0;
+    const list = [...whoList].sort((a, b) => hit(b[1]) - hit(a[1]) || b[3] - a[3] || a[1].localeCompare(b[1], 'ru'));
+    box.innerHTML = `<p>${pendMark ? 'Сначала выберите, чья это доска: итог задачи пойдёт в его статистику и отчёт.' : 'Чья это доска? Итоги задач («Сам», «С подсказкой», «Не решил») пойдут в статистику ученика и в отчёт.'}</p>
+      <input class="cm-who-q" placeholder="Поиск по фамилии" autocomplete="off" aria-label="Поиск ученика">
+      <div class="cm-who-l">${list.map(([id, n, g]) => `<button class="cm-b cm-t${id === w.sid ? ' cm-main' : ''}" type="button" data-sid="${id}" data-n="${esc(n.toLowerCase())}">${esc(n)}${g ? ` <small>${esc(g)}</small>` : ''}</button>`).join('')}</div>
+      ${w.sid ? '<div class="cm-share-b"><button class="cm-b cm-t" type="button" data-c="unlink">Отвязать</button></div>' : ''}`;
+    const q = box.querySelector('.cm-who-q');
+    q.addEventListener('input', () => { const v = q.value.trim().toLowerCase(); box.querySelectorAll('[data-sid]').forEach(b => { b.hidden = !!v && !b.dataset.n.includes(v); }); });
+  }
+  async function linkTo(sid) {
+    const w = L.who, n = sid ? (whoList.find(x => x[0] === sid) || [])[1] : '';
+    if (sid === w.sid) { root.querySelector('.cm-whobox').hidden = true; ui(); return; }
+    whoBox('Сохраняю…');
+    const ok = await w.link(sid, n || '');
+    root.querySelector('.cm-whobox').hidden = true;
+    if (!ok) flash('Не все итоги задач дошли до сервера. Они отправятся, когда доска откроется снова.');
+    else if (pendMark && sid) { const p = pendMark; pendMark = null; setMark(p.m, p.i); }
+    pendMark = null;
+    ui();
+  }
+  async function setMark(m, i = cur) {
+    const b = blocks[i];
+    if (!b || !b.t || !L.who) return;
+    if (!L.who.sid) { pendMark = { m, i }; const box = root.querySelector('.cm-whobox'); box.hidden = false; whoBox(); ui(); return; }
+    const was = (L.who.marks()[b.t.id] || {}).m, now = was === m ? null : m;   // повторное нажатие снимает итог
+    const day = blocks.slice(0, i + 1).reverse().find(x => x.head === 'day');
+    const p = L.who.mark(b.t.id, now, day ? day.tok.slice(4) : '');
+    paintMarks();
+    ui();
+    if (!(await p)) flash('Итог сохранён на этом компьютере, но не дошёл до сервера. Отправится, когда доска откроется снова.');
+  }
+  function paintMarks() {
+    const mk = L.who ? L.who.marks() : {};
+    blocks.forEach(b => { if (b.t) { const m = (mk[b.t.id] || {}).m; if (m) b.el.dataset.mark = m; else delete b.el.dataset.mark; } });
+  }
+
   function toggleShare() { const box = root.querySelector('.cm-share'); box.hidden = !box.hidden; shareBox(); ui(); }
   function makeShare() {
     const lesson = L;
@@ -346,6 +405,7 @@
     blocks = list;
     col.replaceChildren(...list.map(b => b.el));
     cur = Math.min(cur, list.length - 1);
+    paintMarks();
   }
   // занятие, к которому относится текущий блок: блоки от заголовка с датой до следующего
   function lessonPart() {
@@ -394,6 +454,7 @@
       <div class="cm-board"><div class="cm-stack"></div><canvas class="cm-cv"></canvas><canvas class="cm-live"></canvas></div>
       <div class="cm-p cm-top">${btn('data-c="close"', 'close', 'Закрыть (Esc)')}<span class="cm-ttl"></span><input class="cm-name" maxlength="80" aria-label="Название доски" title="Название доски: можно изменить" autocomplete="off" hidden></div>
       <div class="cm-p cm-right">
+        <button class="cm-b cm-t" type="button" data-c="who" title="Ученик в приложении: итоги задач пойдут в его статистику и отчёт" hidden></button>
         <button class="cm-b cm-t" type="button" data-c="share" title="Открыть доску ученикам по ссылке" hidden></button>
         <button class="cm-b cm-t" type="button" data-c="follow" title="Доска листается вслед за учителем" hidden>За учителем</button>
         <button class="cm-b cm-t" type="button" data-c="ans" title="Ответ (A)">Ответ</button>
@@ -404,6 +465,7 @@
       </div>
       <div class="cm-ans cm-p" hidden></div>
       <div class="cm-share cm-p" hidden></div>
+      <div class="cm-share cm-whobox cm-p" hidden></div>
       <div class="cm-toc cm-p" hidden></div>
       <div class="cm-left">
         <div class="cm-p">
@@ -428,6 +490,7 @@
       <div class="cm-p cm-pages">
         <span class="cm-parts"><button class="cm-b cm-t" type="button" data-part="theory" title="Конспект урока">Теория</button><button class="cm-b cm-t" type="button" data-part="tasks" title="Задачи занятия">Задачи</button></span>
         ${btn('data-c="prev"', 'prev', 'Предыдущая задача (←)')}<button class="cm-b cm-t cm-cnt" type="button" data-c="toc" title="Занятия и уроки этой доски"></button>${btn('data-c="next"', 'next', 'Следующая задача (→)')}
+        <span class="cm-marks" hidden><button class="cm-b cm-t cm-mk-self" type="button" data-mark="self" title="Решил сам (1 в статистике)">✓ Сам</button><button class="cm-b cm-t cm-mk-help" type="button" data-mark="help" title="Решил с подсказкой (½ в статистике)">С подсказкой</button><button class="cm-b cm-t cm-mk-no" type="button" data-mark="no" title="Не решил">✗ Не решил</button></span>
         <button class="cm-b cm-t" type="button" data-c="blank" title="Чистый лист под этой задачей (N)">+ Лист</button>
         <button class="cm-b cm-t" type="button" data-c="rmitem" title="Убрать с этой доски" hidden></button>
         <button class="cm-b cm-t" type="button" data-c="unblank" title="Удалить этот чистый лист" hidden>Удалить лист</button>
@@ -1347,6 +1410,13 @@
     c('ans')[0].hidden = c('sol')[0].hidden = c('blank')[0].hidden = student();
     c('follow')[0].hidden = !student();
     c('follow')[0].setAttribute('aria-pressed', String(student() && net.follow));
+    const W2 = L.who && !student();
+    c('who')[0].hidden = !W2;
+    if (W2) c('who')[0].textContent = L.who.sid ? '👤 ' + L.who.sname : '👤 Ученик?';
+    c('who')[0].setAttribute('aria-pressed', String(!root.querySelector('.cm-whobox').hidden));
+    const mk = root.querySelector('.cm-marks'), m = W2 && s.t ? (L.who.marks()[s.t.id] || {}).m : '';
+    mk.hidden = !W2 || !s.t;
+    on('[data-mark]', d => d.mark === m);
     c('share')[0].hidden = !L.share;
     c('share')[0].textContent = net && net.peers ? `Ученики: ${net.peers}` : 'Ученикам';
     c('share')[0].setAttribute('aria-pressed', String(!!net));
@@ -1376,9 +1446,11 @@
     else if (d.part) goPart(d.part);
     else if (d.shape) { shape = d.shape; ui(); }
     else if (d.color) setColor(d.color);
+    else if (d.mark) setMark(d.mark);
+    else if (d.sid) linkTo(+d.sid);
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, who: toggleWho, unlink: () => linkTo(0), mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
       clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: inkOf(S()).filter(st => !canEdit(st)) }); } },
     }[d.c] || (() => {}))();
   }
@@ -1412,7 +1484,7 @@
   // lesson — урок {id, topic, title, exam} или доска без урока {id, title, exam, board: true, rename, back — адрес после закрытия};
   // у доски items — её состав (buildBlocks), ids — тот же состав кодами, setIds(ids) — сохранить, at — код, с которого начать;
   // sections — разделы конспекта [{title, html}]; share — у учителя: {key(), url(код), id — уже открытая ученикам, remember(код), forget()};
-  // live — у ученика: {id, by}
+  // live — у ученика: {id, by}; who — у доски ученика: {sid, sname, key(), marks(), link(sid, имя), mark(задача, итог, день)}
   async function open(lesson, list, sections) {
     if (L) saveNow();
     leaveNet();
@@ -1423,6 +1495,7 @@
     tasks = L.items ? L.items.filter(x => x.t).map(x => x.t) : list;
     theory = sections || [];
     lastIn = {};
+    pendMark = null;
     past = []; future = []; blocks = [];
     sel.clear();
     drag = null;
@@ -1438,7 +1511,7 @@
     name.hidden = !L.board || !!L.live;
     if (L.board) name.value = L.title; else ttl.textContent = `${L.topic}. ${L.title}`;
     if (L.live && L.board) ttl.textContent = L.title;
-    root.querySelector('.cm-toc').hidden = root.querySelector('.cm-share').hidden = root.querySelector('.cm-ans').hidden = root.querySelector('.cm-sol').hidden = true;
+    root.querySelectorAll('.cm-toc, .cm-share, .cm-ans, .cm-sol').forEach(x => { x.hidden = true; });
     root.classList.remove('with-sol');
     live.classList.remove('pass');
     fitted = true;

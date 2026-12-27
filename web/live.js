@@ -190,5 +190,7 @@
     };
   }
 
-  window.boardLive = { create, close, peek, connect };
+  // запрос учителя без доски (ученики для привязки, итог задачи на занятии): ответ сервера или {fail: код}
+  const req = body => post(body);
+  window.boardLive = { create, close, peek, connect, req };
 })();

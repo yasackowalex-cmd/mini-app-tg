@@ -310,11 +310,59 @@
       const items = await boardItems(b.ids);
       if (new URLSearchParams(location.hash.slice(1)).get('board') !== p.get('board')) return;
       const keep = f => { const now = getBoards(), x = now.find(y => y.id === id); if (x) { f(x); setBoards(now); } };
+      const who = b.who ? whoOf(id, keep) : null;
       window.classMode.open({
-        id, title: b.title, exam: boardExam(b.ids), board: true, back: boardBack, share: shareOf(id), items, ids: b.ids, at,
+        id, title: b.title, exam: boardExam(b.ids), board: true, back: boardBack, share: shareOf(id), items, ids: b.ids, at, who,
         rename: title => keep(x => { x.title = title; }), setIds: ids => keep(x => { x.ids = ids; }),
       });
+      if (who) who.resend();
     }).catch(() => {});
+  }
+
+  // ---- работа на занятии: доска ученика связана с учеником из приложения (sid, sname), итоги задач — marks ----
+  // marks: {задача: {m: 'self' | 'help' | 'no' | null, at — время итога (с), sent — дошёл до сервера}}; m null — итог сняли.
+  // Итог пишется ученику в журнал ответов (сервер board "mark"); не дошёл — отправится при следующем открытии доски.
+  function whoOf(id, keep) {
+    const b = () => getBoards().find(x => x.id === id) || {};
+    const key = () => getJson('cmKey', null);
+    const send = (sid, tid, x) => window.boardLive.req({ board: 'mark', key: key(), tg_id: sid, task_id: tid, mark: x.m, at: x.at }).then(r => r.fail === undefined);
+    const w = {
+      get sid() { return b().sid || 0; },
+      get sname() { return b().sname || ''; },
+      key,
+      marks: () => b().marks || {},
+      // итог задачи; day — день занятия 'ГГГГ-ММ-ДД': итог, поставленный позже, записывается днём занятия
+      async mark(tid, m, day) {
+        const now = Date.now(), d = day ? new Date(day + 'T12:00') : null;
+        const at = Math.floor((d && d.toDateString() !== new Date(now).toDateString() && d < now ? +d : now) / 1000);
+        const x = { m, at, sent: false };
+        keep(y => { y.marks = { ...(y.marks || {}), [tid]: x }; });
+        if (!w.sid || !key()) return false;
+        const ok = await send(w.sid, tid, x);
+        if (ok) keep(y => { if (y.marks && y.marks[tid] && y.marks[tid].at === at && y.marks[tid].m === m) y.marks[tid].sent = true; });
+        return ok;
+      },
+      // связать с учеником (0 — отвязать): итоги переезжают от прежнего ученика к новому
+      async link(sid, sname) {
+        const old = w.sid, mk = w.marks();
+        keep(y => { y.sid = sid; y.sname = sname; Object.values(y.marks || {}).forEach(x => { x.sent = false; }); });
+        let ok = true;
+        if (old && key()) for (const [tid, x] of Object.entries(mk)) if (x.m) ok = await send(old, tid, { m: null, at: x.at }) && ok;
+        return (await w.resend()) && ok;
+      },
+      async resend() {
+        if (!w.sid || !key()) return true;
+        let ok = true;
+        for (const [tid, x] of Object.entries(w.marks())) {
+          if (x.sent) continue;
+          const sid = w.sid, done = await send(sid, tid, x);
+          ok = ok && done;
+          if (done) keep(y => { const z = y.marks && y.marks[tid]; if (z && z.at === x.at && z.m === x.m && y.sid === sid) z.sent = true; });
+        }
+        return ok;
+      },
+    };
+    return w;
   }
 
   // ---- «Чья доска?»: на чью доску добавить урок или подборку ----
