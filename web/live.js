@@ -17,7 +17,7 @@
   const close = (key, id) => post({ board: id, key, close: true });
 
   // o: {id, key — ключ учителя или null, by — код ученика, meta — у учителя: из чего собрана доска;
-  //     onOps(изменения), onMeta(meta), onAt(место учителя), onPeers(сколько учеников), onState(есть ли связь), onGone()}
+  //     onOps(изменения), onMeta(meta), onAt(место учителя), onCur(код участника, {k, x, y} или null — курсор убран), onPeers(сколько учеников), onState(есть ли связь), onGone()}
   function connect(o) {
     const me = o.key ? 't' : o.by, topic = 'realtime:board:' + o.id;
     let since = 0, first = true, meta = o.meta || null, rt = [], over = false;
@@ -25,6 +25,7 @@
     let timer = 0, busy = false, fails = 0;
     let ws = null, joined = false, ref = 0, keyNo = 0, wsFails = 0, beat = 0, wsTimer = 0;
     let at = null, atSent = '', atTimer = 0;
+    let cur = null, curTimer = 0, curAt = 0, heard = 0;   // heard — когда последний раз был слышен кто-то ещё
     let quiet = false;                            // есть изменения, которые не удалось переслать напрямую
     const peers = new Map();
 
@@ -108,15 +109,17 @@
       };
     }
     function got(event, p) {
+      heard = Date.now();
       if (event === 'ops' && Array.isArray(p.ops)) {
         // одну линию изменили оба: прав учитель, поэтому ученик своё неотправленное изменение этой линии отменяет
         const ops = p.ops.filter(op => op && (!pending.has(op.i) || (!o.key && p.from === 't' && pending.delete(op.i))));
         if (ops.length) o.onOps(ops, false);
       } else if (event === 'poke') plan(200);
       else if (event === 'at' && !o.key && p.at) o.onAt(p.at);
+      else if (event === 'cur') o.onCur(String(p.from), p.cur || null);
       else if (event === 'meta' && !o.key) plan(100);
       else if (event === 'hi' && o.key) { peers.set(String(p.from), Date.now()); count(); atSent = ''; sendAt(); }
-      else if (event === 'bye' && o.key) { peers.delete(String(p.from)); count(); }
+      else if (event === 'bye') { o.onCur(String(p.from), null); if (o.key) { peers.delete(String(p.from)); count(); } }
     }
     let shown = -1;
     function count() {
@@ -150,6 +153,12 @@
     }
     function setMeta(m) { meta = m; if (!busy) plan(200); setTimeout(() => cast('meta', {}), 1200); }
     function setAt(a) { at = a; if (!atTimer) atTimer = setTimeout(sendAt, 250); }
+    // курсор: только напрямую и не чаще 5 раз в секунду (сообщения Realtime считаются), а если на доске никого — не шлём
+    function setCur(c) {
+      cur = c;
+      if (curTimer || !joined || Date.now() - heard > 50000) return;
+      curTimer = setTimeout(() => { curTimer = 0; curAt = Date.now(); cast('cur', { cur }); }, Math.max(0, curAt + 200 - Date.now()));
+    }
     // закрывают страницу: несохранённое отправляем одним запросом, который браузер доведёт до конца (не больше 60 КБ)
     function leave() {
       if (over) return;
@@ -161,7 +170,7 @@
     }
     function stop() {
       over = true;
-      clearTimeout(timer); clearTimeout(wsTimer); clearTimeout(atTimer); clearInterval(beat);
+      clearTimeout(timer); clearTimeout(wsTimer); clearTimeout(atTimer); clearTimeout(curTimer); clearInterval(beat);
       if (ws) ws.close();
     }
     const wake = () => { if (!document.hidden && !busy) plan(0); };
@@ -170,7 +179,7 @@
     window.addEventListener('pagehide', leave);
     sync();
     return {
-      push, setMeta, setAt,
+      push, setMeta, setAt, setCur,
       stop() {
         leave();
         stop();
