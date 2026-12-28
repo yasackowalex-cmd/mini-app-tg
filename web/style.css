@@ -110,6 +110,12 @@ select { font: inherit; font-size: 15px; padding: 7px 8px; border: 1px solid var
 .kc.stale { background: color-mix(in srgb, #FF6B35 11%, var(--card)); border-color: var(--orange); }
 .kc .stars { position: absolute; top: 1px; right: 3px; font-size: 11px; font-style: normal; color: var(--orange); letter-spacing: -1px; }
 .kc.done .stars { color: #FFD9C7; }
+.kc.goal { outline: 2px dashed var(--orange); outline-offset: 1px; }
+.progress .goal { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 14px; }
+.goal-sel { white-space: nowrap; font-weight: 600; }
+.goal-sel select { font: inherit; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+.goal a { color: var(--blue); font-weight: 600; }
+.goal-ok { color: var(--okc); font-weight: 600; }
 .legend { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .legend .kc { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin-left: 6px; }
 .legend .kc:first-child { margin-left: 0; }
@@ -897,3 +903,37 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm-dark .cm-b.cm-mk-help[aria-pressed="true"] { background: #F29900; color: #fff; }
 .cm-dark .cm-b.cm-mk-no[aria-pressed="true"] { background: #C5221F; color: #fff; }
 .cm-dark .cm-b.cm-main { background: #0066FF; color: #fff; }
+
+/* ---- Фото решений 2 части (web/p2photo.js) ---- */
+.p2ph { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
+.p2ph[hidden], .p2-add[hidden] { display: none; }
+.p2-ths { display: contents; }
+.p2-th { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 84px;
+  border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; cursor: zoom-in; }
+.p2-th img { width: 100%; height: 100%; object-fit: cover; }
+.p2-mk { position: absolute; left: 3px; bottom: 3px; background: #e0261b; color: #fff; border-radius: 6px; font-size: 12px; padding: 0 4px; }
+.p2-del { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; border: 0;
+  background: rgba(0, 0, 0, .55); color: #fff; font-size: 12px; line-height: 22px; padding: 0; cursor: pointer; }
+.p2-add { display: inline-flex; align-items: center; }
+.p2-msg { color: var(--muted); }
+.q-ph { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+html.pv-open { overflow: hidden; }
+.pv { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: #2a2d36; }
+.pv-bar, .pv-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; background: var(--dark, #1B1F3B); color: #fff; }
+.pv-bar .btn, .pv-foot .btn { padding: 7px 10px; }
+.pv-bar .btn[aria-pressed="true"], .pv-foot .btn[aria-pressed="true"] { background: var(--acc-grad, var(--blue)); color: #fff; }
+.pv-title { font-weight: 700; flex: 1; }
+.pv-x { margin-left: auto; }
+.pv-col { display: inline-flex; gap: 4px; }
+.pv-col button { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: var(--c); padding: 0; cursor: pointer; }
+.pv-col button[aria-pressed="true"] { outline: 3px solid #fff; outline-offset: 1px; }
+.pv-body { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.pv-ph { position: relative; width: min(100%, 900px); flex: none; background: #fff; user-select: none; -webkit-user-select: none; }
+.pv-ph img { display: block; width: 100%; height: auto; -webkit-user-drag: none; }
+.pv-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.pv-edit .pv-ph { cursor: crosshair; touch-action: none; }
+.pv-edit[data-tool="scroll"] .pv-ph { cursor: grab; touch-action: auto; }
+.pv-edit[data-tool="erase"] .pv-ph { cursor: cell; }
+.pv-edit[data-tool="erase"] .pv-svg path { pointer-events: visibleStroke; }
+.pv-note { color: #fff; font-size: 14px; margin: 0; }
+.pv-foot .pv-msg { color: #cfd3e0; }

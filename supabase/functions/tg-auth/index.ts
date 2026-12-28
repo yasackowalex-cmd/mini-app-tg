@@ -25,6 +25,11 @@
 //   action "p2_self", task_id, score — самооценка ученика по решению; "p2_grade" (учитель), tg_id, task_id, score — балл учителя
 //     (он же пишется попыткой ученику: полный балл — верно, иначе неверно). В progress — p2: [[task_id, ответ, свой балл,
 //     балл учителя, максимум]], в teacher — p2: {tg_id: [...]} (без таблицы part2, миграция 008, — null).
+//   action "p2_photo", task_id, max, img (JPEG в base64) — фото решения к задаче 2 части (до 4 на задачу, хранилище part2,
+//     миграция 016); создаёт ответ, если его не было, и снова отдаёт задачу на проверку. Ответ {photos: [[имя, ссылка], ...]}.
+//     "p2_photo_del", task_id, name — убрать фото. p2_grade принимает и marks — пометки учителя пером {имя фото: [[цвет,
+//     толщина, [x, y, …]], …]}, координаты 0…10000 от ширины и высоты фото. В progress у p2 шестой элемент — фото
+//     [[имя, ссылка]], седьмой — пометки; в teacher — седьмой и восьмой (ссылки живут сутки).
 //   action "student_set" (учитель), tg_id, last_name, first_name, grade — исправить имя, фамилию и класс ученика.
 //   action "hw_create" принимает и tg_ids — ученики, которым ДЗ задано сразу (без ссылки), в ответе assigned — сколько;
 //     им бот присылает сообщение с кнопкой «Открыть ДЗ» (t.me/<бот>?startapp=hw_<код>), notified — скольким дошло
@@ -257,6 +262,60 @@ async function pages(make: () => any, max = 200000): Promise<{ data: any[] | nul
   return { data: out, error: null };
 }
 
+// ---- Фото решений 2 части: закрытое хранилище part2 (миграция 016), путь <ученик>/<задача>/<имя>.jpg ----
+// Ссылки на фото подписанные и живут сутки: кабинет и прогресс запрашивают их заново при каждом открытии.
+const PHOTO_BUCKET = 'part2', PHOTO_MAX = 4, PHOTO_BYTES = 3 * 1024 * 1024;
+const PHOTO_NAME = /^[a-z0-9]{6,20}\.jpg$/;
+const photoPath = (tg_id: number | string, task_id: string, name: string) => `${tg_id}/${task_id.replace(/[^\w.-]/g, '_')}/${name}`;
+const photoPaths = (tg_id: number | string, task_id: string, photos: unknown) =>
+  Array.isArray(photos) ? photos.map(n => photoPath(tg_id, task_id, String(n))) : [];
+const photoList = (tg_id: number | string, task_id: string, photos: string[], urls: Record<string, string>) =>
+  photos.map(n => [n, urls[photoPath(tg_id, task_id, n)] || null]);
+// JPEG из base64 (сайт сжимает фото до 1600 px); не JPEG или слишком большой — null
+export function jpegBytes(b64: unknown): Uint8Array | null {
+  if (typeof b64 !== 'string' || b64.length > PHOTO_BYTES * 4 / 3 + 4) return null;
+  try {
+    const bin = atob(b64.replace(/^data:image\/jpeg;base64,/, ''));
+    if (bin.length < 100 || bin.charCodeAt(0) !== 0xff || bin.charCodeAt(1) !== 0xd8) return null;
+    return Uint8Array.from(bin, c => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+// загрузить фото; хранилища ещё нет (миграция 016 не выполнена) — создаём его и пробуем снова
+async function photoPut(db: any, path: string, bytes: Uint8Array): Promise<boolean> {
+  const up = () => db.storage.from(PHOTO_BUCKET).upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
+  let { error } = await up();
+  if (error && /not.?found/i.test(String(error.message || error.error || ''))) {
+    await db.storage.createBucket(PHOTO_BUCKET, { public: false, fileSizeLimit: PHOTO_BYTES, allowedMimeTypes: ['image/jpeg'] });
+    ({ error } = await up());
+  }
+  return !error;
+}
+async function photoUrls(db: any, paths: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (let i = 0; i < paths.length; i += 500) {
+    const { data } = await db.storage.from(PHOTO_BUCKET).createSignedUrls(paths.slice(i, i + 500), 86400);
+    for (const r of data ?? []) if (r && r.path && r.signedUrl) out[r.path] = r.signedUrl;
+  }
+  return out;
+}
+// пометки учителя: {имя фото: [[цвет #rrggbb, толщина 1…40, [x, y, …] целые 0…10000]]}; испорчены — undefined, пусто — null
+export function cleanMarks(m: unknown): Record<string, unknown[]> | null | undefined {
+  if (m === null) return null;
+  if (!m || typeof m !== 'object' || Array.isArray(m) || JSON.stringify(m).length > 400000) return undefined;
+  const out: Record<string, unknown[]> = {};
+  for (const [name, list] of Object.entries(m as Record<string, unknown>)) {
+    if (!PHOTO_NAME.test(name) || !Array.isArray(list) || list.length > 2000) return undefined;
+    const ok = list.every(s => Array.isArray(s) && s.length === 3 && /^#[0-9a-f]{6}$/i.test(String(s[0])) &&
+      Number.isFinite(s[1]) && s[1] >= 1 && s[1] <= 40 && Array.isArray(s[2]) && s[2].length >= 2 && s[2].length % 2 === 0 &&
+      s[2].every((v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10000));
+    if (!ok) return undefined;
+    if (list.length) out[name] = list;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 // teachers — Telegram id учителей из секрета TEACHER_IDS (через запятую); secret — BOT_TOKEN, ключ для кодов ссылок.
 // send — отправка сообщения от бота (в тестах её нет: тогда уведомлений о ДЗ не шлём).
 export type Send = (id: number, text: string, button: { text: string; url?: string; web_app?: { url: string } }) => Promise<boolean>;
@@ -326,8 +385,14 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const rv = await pages(() => db.from('reveals').select('task_id, kind, created_at').eq('tg_id', user.id).order('id', { ascending: false }));
     const reveals = rv.error ? null : (rv.data ?? []).map(r => [r.task_id, r.kind, Math.floor(Date.parse(r.created_at) / 1000) || 0]);
     // ответы и баллы за 2 часть; без таблицы part2 (миграция 008) — null
-    const p2r = await pages(() => db.from('part2').select('task_id, answer, self_score, teacher_score, max_score').eq('tg_id', user.id));
-    const p2 = p2r.error ? null : (p2r.data ?? []).map((r: any) => [r.task_id, r.answer, r.self_score, r.teacher_score, r.max_score]);
+    // фото решений и пометки учителя (миграция 016); без них — прежние пять полей
+    let p2r = await pages(() => db.from('part2').select('task_id, answer, self_score, teacher_score, max_score, photos, marks').eq('tg_id', user.id));
+    if (p2r.error) p2r = await pages(() => db.from('part2').select('task_id, answer, self_score, teacher_score, max_score').eq('tg_id', user.id));
+    const p2urls = p2r.error ? {} : await photoUrls(db, (p2r.data ?? []).flatMap((r: any) => photoPaths(user.id, r.task_id, r.photos)));
+    const p2 = p2r.error ? null : (p2r.data ?? []).map((r: any) => {
+      const e = [r.task_id, r.answer, r.self_score, r.teacher_score, r.max_score];
+      return Array.isArray(r.photos) && r.photos.length ? [...e, photoList(user.id, r.task_id, r.photos, p2urls), r.marks || null] : e;
+    });
     // достижения и псевдоним (миграция 011; без неё — null) и итоги пробников (для достижений за пробники)
     const { data: me, error: me_e } = await db.from('users').select('ach, nick').eq('tg_id', user.id).maybeSingle();
     const ach = me_e ? null : (me?.ach ?? []), nick = me_e ? null : (me?.nick ?? null);
@@ -377,7 +442,13 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     if (!Number.isSafeInteger(tg_id) || tg_id <= 0 || !task_id || !Number.isInteger(score) || score < 0 || score > 4) {
       return [400, { ok: false, error: 'bad request' }];
     }
-    const { data, error } = await db.from('part2').update({ teacher_score: score, checked_at: new Date().toISOString() })
+    const upd: Record<string, unknown> = { teacher_score: score, checked_at: new Date().toISOString() };
+    if (body.marks !== undefined) {
+      const marks = cleanMarks(body.marks);
+      if (marks === undefined) return [400, { ok: false, error: 'bad request' }];
+      upd.marks = marks;
+    }
+    const { data, error } = await db.from('part2').update(upd)
       .eq('tg_id', tg_id).eq('task_id', task_id).gte('max_score', score).select('max_score');
     if (error) return [500, { ok: false, error: 'db' }];
     if (!data || !data.length) return [404, { ok: false, error: 'not found' }];
@@ -385,6 +456,44 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const max = data[0].max_score;
     const { error: e2 } = await db.from('attempts').insert({ tg_id, task_id, answer: `учитель: балл ${score} из ${max}`, correct: score === max });
     if (e2) return [500, { ok: false, error: 'db' }];
+    return [200, { ok: true }];
+  }
+
+  if (action === 'p2_photo') {
+    const task_id = String(body.task_id || '').slice(0, 100), max = Number(body.max);
+    const bytes = jpegBytes(body.img);
+    if (!task_id || !Number.isInteger(max) || max < 1 || max > 4) return [400, { ok: false, error: 'bad request' }];
+    if (!bytes) return [400, { ok: false, error: 'image' }];
+    const { data: row, error: e1 } = await db.from('part2').select('photos').eq('tg_id', user.id).eq('task_id', task_id).maybeSingle();
+    if (e1) return [500, { ok: false, error: 'db' }];
+    const old: string[] = Array.isArray(row?.photos) ? row.photos : [];
+    if (old.length >= PHOTO_MAX) return [400, { ok: false, error: 'too many' }];
+    const name = `${Date.now().toString(36)}${hwCode().slice(0, 4)}.jpg`;
+    if (!await photoPut(db, photoPath(user.id, task_id, name), bytes)) return [500, { ok: false, error: 'storage' }];
+    const photos = [...old, name], now = new Date().toISOString();
+    // новое фото — задача снова ждёт проверки; ответа ещё не было — сдаём прочерк, как при балле без ответа
+    const { error } = row
+      ? await db.from('part2').update({ photos, teacher_score: null, checked_at: null, updated_at: now }).eq('tg_id', user.id).eq('task_id', task_id)
+      : await db.from('part2').insert({ tg_id: user.id, task_id, answer: '—', max_score: max, photos, updated_at: now });
+    if (error) { await db.storage.from(PHOTO_BUCKET).remove([photoPath(user.id, task_id, name)]); return [500, { ok: false, error: 'db' }]; }
+    const urls = await photoUrls(db, photoPaths(user.id, task_id, photos));
+    return [200, { ok: true, photos: photoList(user.id, task_id, photos, urls) }];
+  }
+
+  if (action === 'p2_photo_del') {
+    const task_id = String(body.task_id || '').slice(0, 100), name = String(body.name || '');
+    if (!task_id || !PHOTO_NAME.test(name)) return [400, { ok: false, error: 'bad request' }];
+    const { data: row, error: e1 } = await db.from('part2').select('photos, marks').eq('tg_id', user.id).eq('task_id', task_id).maybeSingle();
+    if (e1) return [500, { ok: false, error: 'db' }];
+    const old: string[] = Array.isArray(row?.photos) ? row.photos : [];
+    if (!old.includes(name)) return [404, { ok: false, error: 'not found' }];
+    const marks = row.marks && typeof row.marks === 'object' ? { ...row.marks } : null;
+    if (marks) delete marks[name];
+    const photos = old.filter(x => x !== name);
+    const { error } = await db.from('part2').update({ photos, marks: marks && Object.keys(marks).length ? marks : null })
+      .eq('tg_id', user.id).eq('task_id', task_id);
+    if (error) return [500, { ok: false, error: 'db' }];
+    await db.storage.from(PHOTO_BUCKET).remove([photoPath(user.id, task_id, name)]);
     return [200, { ok: true }];
   }
 
@@ -805,13 +914,18 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     if (groups && !e6) for (const r of my ?? []) if (r.grp) groups[r.tg_id] = r.grp;
     const invite = secret ? await inviteCode(user.id, secret) : null;
     // ответы на 2 часть всех учеников; без таблицы part2 (миграция 008) — null
-    const pa = await pages(() => db.from('part2').select('tg_id, task_id, answer, self_score, teacher_score, max_score, updated_at')
+    const p2sel = (cols: string) => pages(() => db.from('part2').select('tg_id, task_id, answer, self_score, teacher_score, max_score, updated_at' + cols)
       .order('updated_at', { ascending: false }));
+    let pa = await p2sel(', photos, marks');   // фото решений (миграция 016); без неё — без фото
+    if (pa.error) pa = await p2sel('');
     let p2: Record<string, any[]> | null = null;
     if (!pa.error) {
       p2 = {};
-      for (const r of pa.data ?? []) (p2[r.tg_id] ??= []).push([r.task_id, r.answer, r.self_score, r.teacher_score, r.max_score,
-        Math.floor(Date.parse(r.updated_at) / 1000) || 0]);
+      const urls = await photoUrls(db, (pa.data ?? []).flatMap((r: any) => photoPaths(r.tg_id, r.task_id, r.photos)));
+      for (const r of pa.data ?? []) {
+        const e = [r.task_id, r.answer, r.self_score, r.teacher_score, r.max_score, Math.floor(Date.parse(r.updated_at) / 1000) || 0];
+        (p2[r.tg_id] ??= []).push(Array.isArray(r.photos) && r.photos.length ? [...e, photoList(r.tg_id, r.task_id, r.photos, urls), r.marks || null] : e);
+      }
     }
     // сообщения об ошибках в задачах: все неисправленные и 50 последних исправленных; без таблицы reports (миграция 009) — null
     const { data: rpOpen, error: e7 } = await db.from('reports').select('id, tg_id, task_id, text, answer, created_at, resolved_at')

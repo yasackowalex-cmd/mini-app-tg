@@ -201,10 +201,11 @@
     flush();
     // ответы на 2 часть: {task_id: {a: ответ, self, teacher, max}}; null — сервер их не хранит (нет таблицы part2)
     window.tgP2 = Array.isArray(res.p2)
-      ? Object.fromEntries(res.p2.map(([id, a, self, teacher, max]) => [id, { a, self, teacher, max }])) : null;
+      ? Object.fromEntries(res.p2.map(([id, a, self, teacher, max, ph, mk]) => [id, { a, self, teacher, max, ph: ph || [], mk: mk || null }])) : null;
     if (window.tgP2) for (const it of mem) {
       const id = it.p && it.p.task_id;
-      if (it.a === 'p2_submit') window.tgP2[id] = { a: String(it.p.answer || '').trim().slice(0, 2000), self: null, teacher: null, max: it.p.max };
+      if (it.a === 'p2_submit') window.tgP2[id] = { a: String(it.p.answer || '').trim().slice(0, 2000), self: null, teacher: null, max: it.p.max,
+        ph: (window.tgP2[id] || {}).ph || [], mk: (window.tgP2[id] || {}).mk || null };
       else if (it.a === 'p2_self' && window.tgP2[id]) window.tgP2[id].self = it.p.score;
     }
     // достижения, сохранённые на сервере (null — сервер их не хранит, миграция 011), псевдоним в рейтинге и итоги пробников
