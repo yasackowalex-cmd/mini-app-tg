@@ -44,6 +44,9 @@
 //   Общая доска (миграция 015): запрос {"board": ...} без initData, доступ — по длинному случайному коду доски из ссылки.
 //     board "new", key, meta — учитель создаёт доску, ответ {"id"}; board "<код>", ops, since, by, key, meta — записать свои
 //     изменения и получить чужие (boardRoute); с "close": true и ключом учителя — закрыть доску и удалить её записи.
+//     board "students", key — ученики для привязки доски: [[tg_id, фамилия и имя, класс, 1 — свой, группа]];
+//     board "mark", key, tg_id, task_id, mark ('self' | 'help' | 'no' | null), at — итог задачи на занятии: пишется попыткой
+//     с ответом «занятие: …» (прежний итог этой задачи заменяется, null — убрать). Так занятие попадает в статистику и отчёт.
 //   Сообщения боту (вебхук Телеграма, заголовок X-Telegram-Bot-Api-Secret-Token): на /start — приветствие с кнопкой приложения.
 //     Вебхук функция ставит сама (ensureWebhook) при запуске напоминаний и при открытии кабинета учителем.
 //   Напоминания: запрос {"cron": "<секрет CRON_SECRET>"} без initData (его шлёт расписание в базе, notes/supabase/remind.sql)
@@ -168,6 +171,7 @@ export async function boardRoute(body: any, db: any, teachers: number[], secret:
     const { error } = await db.from('boards').insert({ id, teacher_id: teacher, meta });
     return error ? [500, { ok: false, error: 'db' }] : [200, { ok: true, id }];
   }
+  if (body.board === 'students' || body.board === 'mark') return teacher ? classRoute(body, db, teachers, teacher) : [403, { ok: false, error: 'forbidden' }];
   const id = String(body.board);
   if (!/^[0-9a-f]{32}$/.test(id)) return bad;
   // права учителя — только на своей доске
@@ -195,6 +199,42 @@ export async function boardRoute(body: any, db: any, teachers: number[], secret:
   if (!data) return [404, { ok: false, error: 'not found' }];
   return [200, { ok: true, ...data }];
 }
+// Работа на занятии: учитель на доске ученика отмечает итог задачи — он идёт в журнал ответов ученика.
+// «Сам» — верный ответ, «с подсказкой» — частично верный (½ в доле верных, как неполный балл), «не решил» — неверный.
+export const CLASS_MARKS: Record<string, [string, boolean]> = {
+  self: ['занятие: сам', true], help: ['занятие: с подсказкой', false], no: ['занятие: не решил', false],
+};
+// время итога: не из будущего и не старше 60 дней (итог могут поправить после занятия, дата — день занятия)
+const classAt = (at: unknown, now = Date.now()): string => {
+  const ms = Number(at) * 1000;
+  return new Date(Number.isFinite(ms) && ms > now - 60 * 864e5 && ms <= now + 60e3 ? ms : now).toISOString();
+};
+async function classRoute(body: any, db: any, teachers: number[], teacher: number): Promise<[number, unknown]> {
+  if (body.board === 'students') {
+    const { data, error } = await db.from('users').select('tg_id, first_name, last_name, grade').limit(5000);
+    if (error) return [500, { ok: false, error: 'db' }];
+    // свои ученики и их группы (колонка grp — миграция 010; без неё — без групп)
+    let my = await db.from('my_students').select('tg_id, grp').eq('teacher_id', teacher);
+    if (my.error) my = await db.from('my_students').select('tg_id').eq('teacher_id', teacher);
+    const mine = new Map<number, string>((my.error ? [] : my.data ?? []).map((r: any) => [Number(r.tg_id), r.grp || '']));
+    const students = (data ?? []).filter((u: any) => !teachers.includes(Number(u.tg_id))).map((u: any) =>
+      [Number(u.tg_id), [u.last_name, u.first_name].filter(Boolean).join(' ') || 'Без имени', u.grade || '', mine.has(Number(u.tg_id)) ? 1 : 0, mine.get(Number(u.tg_id)) || '']);
+    return [200, { ok: true, students }];
+  }
+  const sid = Number(body.tg_id), task = String(body.task_id ?? ''), mark = body.mark === null ? null : CLASS_MARKS[String(body.mark)];
+  if (!Number.isSafeInteger(sid) || sid <= 0 || teachers.includes(sid) || !/^[\w.-]{1,100}$/.test(task) || mark === undefined) return [400, { ok: false, error: 'bad request' }];
+  const { data: u, error: ue } = await db.from('users').select('tg_id').eq('tg_id', sid).maybeSingle();
+  if (ue) return [500, { ok: false, error: 'db' }];
+  if (!u) return [404, { ok: false, error: 'not found' }];
+  const { error: de } = await db.from('attempts').delete().eq('tg_id', sid).eq('task_id', task).like('answer', 'занятие:%');
+  if (de) return [500, { ok: false, error: 'db' }];
+  if (mark) {
+    const { error } = await db.from('attempts').insert({ tg_id: sid, task_id: task, answer: mark[0], correct: mark[1], created_at: classAt(body.at) });
+    if (error) return [500, { ok: false, error: 'db' }];
+  }
+  return [200, { ok: true }];
+}
+
 // Открытые ключи проекта для Realtime: браузеры обмениваются записями напрямую, не дожидаясь базы.
 // Эти ключи рассчитаны на браузер, к таблицам они доступа не дают (RLS без политик).
 export function publicKeys(anon = '', publishable = ''): string[] {
@@ -710,7 +750,9 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const logs: Record<string, any[][]> = {};
     for (const r of all ?? []) {
       const ts = Math.floor(Date.parse(r.created_at) / 1000) || 0;
-      (logs[r.tg_id] ??= []).push(r.correct ? [r.task_id, 1, ts] : [r.task_id, 0, ts, String(r.answer ?? '').slice(0, 40)]);
+      // верный итог занятия — с пометкой «занятие: сам», чтобы отчёт показал его отдельно
+      (logs[r.tg_id] ??= []).push(r.correct ? (String(r.answer ?? '').startsWith('занятие:') ? [r.task_id, 1, ts, r.answer] : [r.task_id, 1, ts])
+        : [r.task_id, 0, ts, String(r.answer ?? '').slice(0, 40)]);
     }
     // все открытые подсказки и ответы учеников — для ДЗ уроков; без таблицы reveals (миграция 007) — null
     const ra = await pages(() => db.from('reveals').select('tg_id, task_id, kind, created_at').order('id', { ascending: false }));

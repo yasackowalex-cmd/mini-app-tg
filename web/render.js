@@ -184,16 +184,21 @@
 
   // Вклад ответа из журнала [id, 1|0, время, ответ] в долю верных: верный — 1, частично верный — ½, иначе 0.
   // Частично верный: в 1 части на 2 балла — одна ошибка (isPartial), во 2 части — неполный балл учителя
-  // (сервер пишет его попыткой с ответом «учитель: балл S из M»). Освоение номера и звёзды считают только верные.
+  // (сервер пишет его попыткой с ответом «учитель: балл S из M»), на занятии — «с подсказкой» (итог учителя на доске,
+  // ответ «занятие: с подсказкой»). Освоение номера и звёзды считают только верные.
   function credit(e, t) {
     if (e[1]) return 1;
     const a = e[3];
     if (!a) return 0;
+    if (a === CLASS_HELP) return 0.5;
     const m = /^учитель: балл (\d+) из (\d+)/.exec(a);
     if (m) return +m[1] > 0 && +m[1] < +m[2] ? 0.5 : 0;
     return t && isPartial(t, a) ? 0.5 : 0;
   }
   const isHalf = (e, t) => credit(e, t) === 0.5;
+  // итог задачи на занятии (web/class.js, сервер board "mark"): ответ в журнале «занятие: сам | с подсказкой | не решил»
+  const CLASS_HELP = 'занятие: с подсказкой';
+  const classMark = e => { const a = e[3]; return a === 'занятие: сам' ? 'self' : a === CLASS_HELP ? 'help' : a === 'занятие: не решил' ? 'no' : ''; };
 
   const answerHtml = t => t.answer ? texToHtml(t.answer).replace(/^<p>|<\/p>$/g, '') + (t.unit ? ' ' + t.unit : '') : 'нет в банке';
 
@@ -272,6 +277,6 @@
   // экзамен ученика по классу из анкеты: 9 класс — ОГЭ, остальные — ЕГЭ
   const gradeExam = g => /^\s*9(?!\d)/.test(g || '') ? 'ОГЭ' : 'ЕГЭ';
 
-  window.taskRender = { hwExam, examCounts, examBadge, gradeExam, loadSol, hasHint, hasSol, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2, hwStars, starsText, STARS_RULE, lessonHwResult, lessonHwIds, cleanSolved, retryAt, retryNote, RETRY_DAYS, isPartial, credit, isHalf,
+  window.taskRender = { hwExam, examCounts, examBadge, gradeExam, loadSol, hasHint, hasSol, solutionHtml, conditionHtml, answerHtml, isRight, pick, fav, KIM_POINTS, testScore, OGE_POINTS, ogeMark, pointsOf, isPart2, hwStars, starsText, STARS_RULE, lessonHwResult, lessonHwIds, cleanSolved, retryAt, retryNote, RETRY_DAYS, isPartial, credit, isHalf, classMark,
     examTrend, examRows, loadVariants, variantNo, TEST_SCALE };
 })();

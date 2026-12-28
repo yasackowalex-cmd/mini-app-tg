@@ -641,11 +641,14 @@
     const tnames = (B.topicsBy && B.topicsBy[ex]) || B.topics || {};
     // по дням (номер дня от 1970 по местному времени): ответов, верных и частично верных
     const off = new Date().getTimezoneOffset() * 60, dayOf = ts => Math.floor((ts - off) / 86400);
-    const days = {}, secs = {};
+    const days = {}, secs = {}, cls = {};
     let ok = 0;
     st.log.forEach(e => {
-      const [t, , ts] = e, task = B.byId[t], c = credit(e, task);
+      const [t, , ts] = e, task = B.byId[t], c = credit(e, task), m = window.taskRender.classMark(e);
       ok += c;
+      // работа на занятии (итоги учителя на доске): по дням — сам, с подсказкой, не решил, номера КИМ
+      if (m) { const x = cls[dayOf(ts)] || (cls[dayOf(ts)] = [dayOf(ts), 0, 0, 0, []]);
+        x[{ self: 1, help: 2, no: 3 }[m]]++; if (task && task.kim && !x[4].includes(+task.kim)) x[4].push(+task.kim); }
       const d = days[dayOf(ts)] || (days[dayOf(ts)] = [dayOf(ts), 0, 0, 0]);
       d[1]++; if (c === 1) d[2]++; else if (c) d[3]++;
       if (!task || !task.section) return;
@@ -669,6 +672,8 @@
       strong, weak,
       exams: examsOf(s, ex).slice(0, 24).map(e => [Math.floor(Date.parse(e.finished_at) / 1000), e.score, has2(e) ? e.p1 : null, has2(e) ? e.p2 : null,
         isExt(e) ? 1 : 0, isExt(e) ? (e.title || '') : variantOf[(e.task_ids || []).join()] ? `вариант ${variantOf[(e.task_ids || []).join()]}` : '']),
+      // занятия: [день, сам, с подсказкой, не решил, [номера КИМ]], новые первыми
+      cls: Object.values(cls).sort((a, b) => b[0] - a[0]).slice(0, 40).map(x => [...x.slice(0, 4), x[4].sort((a, b) => a - b)]),
       // ДЗ: решено, всего, звёзды, частично
       hw: work.slice(0, 40).map(x => [x.title, okOf(x.r), x.r.n || x.ids.length, starsOf(x.r, x.ids.length), (x.r.part || []).length]),
     };
