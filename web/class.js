@@ -205,7 +205,19 @@
   function takeAt(at) {
     if (!net || typeof at.k !== 'string' || !Number.isFinite(at.y)) return;
     net.at = at;
+    clearTimeout(sameTimer);
+    sameTimer = setTimeout(sameLook, 4000);
     if (net.follow && !drag) goAt();
+  }
+  // карточка у ученика другой высоты, чем у учителя (браузер сам увеличил шрифт) — записи не совпадут с текстом, говорим об этом
+  let sameTimer = 0;
+  function sameLook() {
+    const b = net && !net.told && net.at && net.at.h > 0 && blocks.find(x => x.key === net.at.k);
+    if (!b || b.blank || Math.abs(b.el.offsetHeight - net.at.h) <= 8) return;
+    net.told = true;
+    flash('Браузер показывает текст другого размера, записи могут не совпасть с условием. Откройте ссылку в Chrome или Safari.', true);
+    const el = root.querySelector('.cm-flash'), text = el.textContent;
+    setTimeout(() => { if (el.textContent === text) flash(''); }, 15000);
   }
   function goAt() {
     const b = net.at && blocks.find(x => x.key === net.at.k);
@@ -777,7 +789,7 @@
     ui();
     curs.forEach(c => { c.el.classList.remove('glide'); placeCur(c); });
     sendCur();   // лист уехал из-под курсора
-    if (net && net.key && blocks.length) { const b = S(); net.conn.setAt({ k: b.key, y: Math.round((TOPBAR - V.y) / V.z - b.y) }); }
+    if (net && net.key && blocks.length) { const b = S(); net.conn.setAt({ k: b.key, y: Math.round((TOPBAR - V.y) / V.z - b.y), h: b.blank ? 0 : b.h }); }
   }
   // колесо листает столбец (Shift — вбок), Ctrl + колесо и щипок тачпада — масштаб к курсору
   function wheel(e) {
