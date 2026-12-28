@@ -44,7 +44,7 @@
 //   Общая доска (миграция 015): запрос {"board": ...} без initData, доступ — по длинному случайному коду доски из ссылки.
 //     board "new", key, meta — учитель создаёт доску, ответ {"id"}; board "<код>", ops, since, by, key, meta — записать свои
 //     изменения и получить чужие (boardRoute); с "close": true и ключом учителя — закрыть доску и удалить её записи.
-//     board "students", key — ученики для привязки доски: [[tg_id, фамилия и имя, класс, 1 — свой]];
+//     board "students", key — ученики для привязки доски: [[tg_id, фамилия и имя, класс, 1 — свой, группа]];
 //     board "mark", key, tg_id, task_id, mark ('self' | 'help' | 'no' | null), at — итог задачи на занятии: пишется попыткой
 //     с ответом «занятие: …» (прежний итог этой задачи заменяется, null — убрать). Так занятие попадает в статистику и отчёт.
 //   Сообщения боту (вебхук Телеграма, заголовок X-Telegram-Bot-Api-Secret-Token): на /start — приветствие с кнопкой приложения.
@@ -213,10 +213,12 @@ async function classRoute(body: any, db: any, teachers: number[], teacher: numbe
   if (body.board === 'students') {
     const { data, error } = await db.from('users').select('tg_id, first_name, last_name, grade').limit(5000);
     if (error) return [500, { ok: false, error: 'db' }];
-    const my = await db.from('my_students').select('tg_id').eq('teacher_id', teacher);
-    const mine = new Set((my.error ? [] : my.data ?? []).map((r: any) => Number(r.tg_id)));
+    // свои ученики и их группы (колонка grp — миграция 010; без неё — без групп)
+    let my = await db.from('my_students').select('tg_id, grp').eq('teacher_id', teacher);
+    if (my.error) my = await db.from('my_students').select('tg_id').eq('teacher_id', teacher);
+    const mine = new Map<number, string>((my.error ? [] : my.data ?? []).map((r: any) => [Number(r.tg_id), r.grp || '']));
     const students = (data ?? []).filter((u: any) => !teachers.includes(Number(u.tg_id))).map((u: any) =>
-      [Number(u.tg_id), [u.last_name, u.first_name].filter(Boolean).join(' ') || 'Без имени', u.grade || '', mine.has(Number(u.tg_id)) ? 1 : 0]);
+      [Number(u.tg_id), [u.last_name, u.first_name].filter(Boolean).join(' ') || 'Без имени', u.grade || '', mine.has(Number(u.tg_id)) ? 1 : 0, mine.get(Number(u.tg_id)) || '']);
     return [200, { ok: true, students }];
   }
   const sid = Number(body.tg_id), task = String(body.task_id ?? ''), mark = body.mark === null ? null : CLASS_MARKS[String(body.mark)];

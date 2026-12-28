@@ -15,6 +15,11 @@
 
   const W = 1100;               // ширина карточки задачи на доске
   const COLORS = ['#1B1F3B', '#0066FF', '#E53935', '#1E8E3E', '#FF6B35'];
+  // вид доски (в этом браузере, cmView): фон — точки, клетка или без фона; тема — светлая или тёмная.
+  // В тёмной теме карточки показываются в обратных цветах, а тёмные чернила — светлыми; записи и PDF не меняются.
+  const BGS = { dots: 'Точки', grid: 'Клетка', none: 'Без фона' };
+  let view = (() => { try { return { bg: 'dots', dark: false, ...JSON.parse(localStorage.getItem('cmView')) }; } catch (e) { return { bg: 'dots', dark: false }; } })();
+  const inkOn = c => view.dark && c === COLORS[0] ? '#E8EAF2' : c;
   const THICK = { pen: [1, 24, 4], hl: [6, 60, 24], shape: [1, 24, 4] };   // толщина линии: от, до, сначала; у каждого инструмента своя
   const ZMIN = 0.15, ZMAX = 5;
   let LEFT = 132, TOPBAR = 72;   // место на экране под инструменты с их цветами и под верхние панели (на телефоне — меньше, см. resize)
@@ -280,15 +285,18 @@
         <div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="copy">Скопировать</button><button class="cm-b cm-t" type="button" data-c="unshare">Закрыть доступ</button></div>`
       : '<p>Ученик откроет эту доску по ссылке, увидит ваши записи и сможет писать сам.</p><div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="mkshare">Создать ссылку</button></div>';
   }
-  // ---- работа на занятии: доска ученика связана с учеником из приложения (L.who, lesson.js), у задачи — итог ----
-  // «Сам», «С подсказкой», «Не решил» уходят в журнал ответов ученика (сервер board "mark"), оттуда — в статистику и отчёт
+  // ---- работа на занятии: доска связана с учениками из приложения (L.who, lesson.js; на занятии в группе — несколько),
+  // у задачи — итог каждого: «Сам», «С подсказкой», «Не решил». Итоги уходят в журнал ответов ученика (сервер board "mark"),
+  // оттуда — в статистику и отчёт ----
   let whoList = null, pendMark = null;
-  function toggleWho() { const box = root.querySelector('.cm-whobox'); box.hidden = !box.hidden; if (!box.hidden) whoBox(); ui(); }
+  const MK = { self: '✓ Сам', help: 'С подсказкой', no: '✗ Не решил' };
+  function closeBoxes(but) { root.querySelectorAll('.cm-whobox, .cm-markbox, .cm-lookbox').forEach(x => { if (x !== but) x.hidden = true; }); }
+  function toggleWho() { const box = root.querySelector('.cm-whobox'); closeBoxes(box); box.hidden = !box.hidden; if (!box.hidden) whoBox(); ui(); }
   function whoBox(text) {
     const box = root.querySelector('.cm-whobox'), w = L.who;
     if (box.hidden) return;
     if (text || !w.key()) {
-      box.innerHTML = `<p>${text || 'Чтобы связать доску с учеником, браузер должен узнать вас. Откройте банк в Телеграме и нажмите там «Доски» или «На доску». Это нужно один раз на каждом компьютере.'}</p>`;
+      box.innerHTML = `<p>${text || 'Чтобы связать доску с учениками, браузер должен узнать вас. Откройте банк в Телеграме и нажмите там «Доски» или «На доску». Это нужно один раз на каждом компьютере.'}</p>`;
       return;
     }
     if (!whoList) {
@@ -302,41 +310,94 @@
       });
       return;
     }
-    // сначала похожие на название доски, потом свои, потом остальные
+    // сначала отмеченные, похожие на название доски, потом свои, потом остальные; группы из кабинета — кнопками
+    const on = new Set(w.kids().map(k => k[0]));
     const t = (L.title || '').toLowerCase().split(/\s+/).filter(x => x.length > 2), hit = n => t.some(x => n.toLowerCase().includes(x)) ? 1 : 0;
-    const list = [...whoList].sort((a, b) => hit(b[1]) - hit(a[1]) || b[3] - a[3] || a[1].localeCompare(b[1], 'ru'));
-    box.innerHTML = `<p>${pendMark ? 'Сначала выберите, чья это доска: итог задачи пойдёт в его статистику и отчёт.' : 'Чья это доска? Итоги задач («Сам», «С подсказкой», «Не решил») пойдут в статистику ученика и в отчёт.'}</p>
+    const list = [...whoList].sort((a, b) => (on.has(b[0]) - on.has(a[0])) || hit(b[1]) - hit(a[1]) || b[3] - a[3] || a[1].localeCompare(b[1], 'ru'));
+    const groups = [...new Set(whoList.map(x => x[4]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+    box.innerHTML = `<p>Кто на занятии?</p>
+      ${groups.length ? `<div class="cm-who-g">${groups.map(g => `<button class="cm-b cm-t" type="button" data-grp="${esc(g)}">👥 ${esc(g)}</button>`).join('')}</div>` : ''}
       <input class="cm-who-q" placeholder="Поиск по фамилии" autocomplete="off" aria-label="Поиск ученика">
-      <div class="cm-who-l">${list.map(([id, n, g]) => `<button class="cm-b cm-t${id === w.sid ? ' cm-main' : ''}" type="button" data-sid="${id}" data-n="${esc(n.toLowerCase())}">${esc(n)}${g ? ` <small>${esc(g)}</small>` : ''}</button>`).join('')}</div>
-      ${w.sid ? '<div class="cm-share-b"><button class="cm-b cm-t" type="button" data-c="unlink">Отвязать</button></div>' : ''}`;
+      <div class="cm-who-l">${list.map(([id, n, g]) => `<button class="cm-b cm-t" type="button" data-sid="${id}" data-n="${esc(n.toLowerCase())}" aria-pressed="${on.has(id)}">${esc(n)}${g ? ` <small>${esc(g)}</small>` : ''}</button>`).join('')}</div>
+      <div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="whook">Готово</button></div>`;
     const q = box.querySelector('.cm-who-q');
     q.addEventListener('input', () => { const v = q.value.trim().toLowerCase(); box.querySelectorAll('[data-sid]').forEach(b => { b.hidden = !!v && !b.dataset.n.includes(v); }); });
   }
-  async function linkTo(sid) {
-    const w = L.who, n = sid ? (whoList.find(x => x[0] === sid) || [])[1] : '';
-    if (sid === w.sid) { root.querySelector('.cm-whobox').hidden = true; ui(); return; }
+  // отметки в окне меняются сразу, сохраняются по «Готово»
+  function pickSid(b) { b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); }
+  function pickGroup(g) {
+    const ids = whoList.filter(x => x[4] === g).map(x => String(x[0])), bs = [...root.querySelectorAll('.cm-whobox [data-sid]')].filter(b => ids.includes(b.dataset.sid));
+    const all = bs.every(b => b.getAttribute('aria-pressed') === 'true');
+    bs.forEach(b => b.setAttribute('aria-pressed', String(!all)));
+  }
+  async function whoOk() {
+    const box = root.querySelector('.cm-whobox');
+    const kids = [...box.querySelectorAll('[data-sid][aria-pressed="true"]')].map(b => { const id = +b.dataset.sid; return [id, (whoList.find(x => x[0] === id) || [])[1] || '']; });
     whoBox('Сохраняю…');
-    const ok = await w.link(sid, n || '');
-    root.querySelector('.cm-whobox').hidden = true;
+    const ok = await L.who.link(kids);
+    box.hidden = true;
+    paintMarks();
     if (!ok) flash('Не все итоги задач дошли до сервера. Они отправятся, когда доска откроется снова.');
-    else if (pendMark && sid) { const p = pendMark; pendMark = null; setMark(p.m, p.i); }
+    else if (pendMark && kids.length) { const p = pendMark; pendMark = null; if (kids.length === 1) setMark(p.m, kids[0][0], p.i); else toggleMarks(); }
     pendMark = null;
     ui();
   }
-  async function setMark(m, i = cur) {
-    const b = blocks[i];
+  // итог задачи у ученика sid (на доске одного ученика — у него); повторное нажатие снимает итог
+  async function setMark(m, sid, i = cur) {
+    const b = blocks[i], kids = L.who ? L.who.kids() : [];
     if (!b || !b.t || !L.who) return;
-    if (!L.who.sid) { pendMark = { m, i }; const box = root.querySelector('.cm-whobox'); box.hidden = false; whoBox(); ui(); return; }
-    const was = (L.who.marks()[b.t.id] || {}).m, now = was === m ? null : m;   // повторное нажатие снимает итог
+    if (!kids.length) { pendMark = { m, i }; const box = root.querySelector('.cm-whobox'); closeBoxes(box); box.hidden = false; whoBox(); ui(); return; }
+    sid = sid || kids[0][0];
+    const was = ((L.who.marks()[b.t.id] || {})[sid] || {}).m, now = was === m ? null : m;
     const day = blocks.slice(0, i + 1).reverse().find(x => x.head === 'day');
-    const p = L.who.mark(b.t.id, now, day ? day.tok.slice(4) : '');
+    const p = L.who.mark(b.t.id, sid, now, day ? day.tok.slice(4) : '');
     paintMarks();
+    markBox();
     ui();
     if (!(await p)) flash('Итог сохранён на этом компьютере, но не дошёл до сервера. Отправится, когда доска откроется снова.');
   }
+  // на занятии в группе: окно с итогами каждого ученика по текущей задаче
+  function toggleMarks() { const box = root.querySelector('.cm-markbox'); closeBoxes(box); box.hidden = !box.hidden; markBox(); ui(); }
+  function markBox() {
+    const box = root.querySelector('.cm-markbox'), s = S();
+    if (box.hidden) return;
+    if (!s.t) { box.hidden = true; return; }
+    const mk = L.who.marks()[s.t.id] || {};
+    box.innerHTML = `<p>Задача ${taskNo(s.t) || ''}: итоги</p>${L.who.kids().map(([id, n]) => `<div class="cm-mk-row"><span>${esc(n)}</span>${Object.entries(MK).map(([m, t]) =>
+      `<button class="cm-b cm-t cm-mk-${m}" type="button" data-mark="${m}" data-for="${id}" aria-pressed="${(mk[id] || {}).m === m}">${t}</button>`).join('')}</div>`).join('')}`;
+  }
+  // метка на карточке: у одного ученика — его итог, у группы — сколько сам / с подсказкой / не решил
   function paintMarks() {
-    const mk = L.who ? L.who.marks() : {};
-    blocks.forEach(b => { if (b.t) { const m = (mk[b.t.id] || {}).m; if (m) b.el.dataset.mark = m; else delete b.el.dataset.mark; } });
+    const all = L.who ? L.who.marks() : {}, kids = L.who ? L.who.kids() : [];
+    blocks.forEach(b => {
+      if (!b.t) return;
+      const mk = all[b.t.id] || {}, ms = kids.map(k => (mk[k[0]] || {}).m).filter(Boolean);
+      const n = m => ms.filter(x => x === m).length;
+      const [cls, text] = !ms.length ? ['', ''] : kids.length === 1 ? [ms[0], MK[ms[0]]] : ['mix', `✓ ${n('self')} · ½ ${n('help')} · ✗ ${n('no')}`];
+      if (cls) { b.el.dataset.mark = cls; b.el.dataset.mt = text; } else { delete b.el.dataset.mark; delete b.el.dataset.mt; }
+    });
+  }
+
+  // ---- вид доски ----
+  function toggleLook() { const box = root.querySelector('.cm-lookbox'); closeBoxes(box); box.hidden = !box.hidden; lookBox(); ui(); }
+  function lookBox() {
+    const box = root.querySelector('.cm-lookbox');
+    if (box.hidden) return;
+    const b = (attr, t, on) => `<button class="cm-b cm-t" type="button" ${attr} aria-pressed="${on}">${t}</button>`;
+    box.innerHTML = `<p>Фон</p><div class="cm-share-b">${Object.entries(BGS).map(([k, t]) => b(`data-bg="${k}"`, t, view.bg === k)).join('')}</div>
+      <p class="cm-look-h">Тема</p><div class="cm-share-b">${b('data-dark="0"', 'Светлая', !view.dark)}${b('data-dark="1"', 'Тёмная', view.dark)}</div>`;
+  }
+  function setView(v) {
+    view = { ...view, ...v };
+    try { localStorage.setItem('cmView', JSON.stringify(view)); } catch (e) { /* до закрытия страницы */ }
+    showView();
+    lookBox();
+    apply();
+  }
+  function showView() {
+    root.classList.toggle('cm-dark', view.dark);
+    root.dataset.bg = view.bg;
+    curKind = '';
   }
 
   function toggleShare() { const box = root.querySelector('.cm-share'); box.hidden = !box.hidden; shareBox(); ui(); }
@@ -461,11 +522,14 @@
         <button class="cm-b cm-t" type="button" data-c="sol" title="Решение (S)">Решение</button>
         <button class="cm-b cm-t" type="button" data-c="pdf" title="Скачать занятие с записями">PDF</button>
         <button class="cm-b cm-t" type="button" data-c="ref" title="Справочные данные (R)">Справка</button>
+        <button class="cm-b cm-t" type="button" data-c="look" title="Фон и тема доски">Вид</button>
         ${btn('data-c="full"', 'full', 'Во весь экран (F)')}
       </div>
       <div class="cm-ans cm-p" hidden></div>
       <div class="cm-share cm-p" hidden></div>
       <div class="cm-share cm-whobox cm-p" hidden></div>
+      <div class="cm-share cm-markbox cm-p" hidden></div>
+      <div class="cm-share cm-lookbox cm-p" hidden></div>
       <div class="cm-toc cm-p" hidden></div>
       <div class="cm-left">
         <div class="cm-p">
@@ -490,7 +554,7 @@
       <div class="cm-p cm-pages">
         <span class="cm-parts"><button class="cm-b cm-t" type="button" data-part="theory" title="Конспект урока">Теория</button><button class="cm-b cm-t" type="button" data-part="tasks" title="Задачи занятия">Задачи</button></span>
         ${btn('data-c="prev"', 'prev', 'Предыдущая задача (←)')}<button class="cm-b cm-t cm-cnt" type="button" data-c="toc" title="Занятия и уроки этой доски"></button>${btn('data-c="next"', 'next', 'Следующая задача (→)')}
-        <span class="cm-marks" hidden><button class="cm-b cm-t cm-mk-self" type="button" data-mark="self" title="Решил сам (1 в статистике)">✓ Сам</button><button class="cm-b cm-t cm-mk-help" type="button" data-mark="help" title="Решил с подсказкой (½ в статистике)">С подсказкой</button><button class="cm-b cm-t cm-mk-no" type="button" data-mark="no" title="Не решил">✗ Не решил</button></span>
+        <button class="cm-b cm-t cm-mk-grp" type="button" data-c="marks" title="Итоги учеников по этой задаче" hidden></button><span class="cm-marks" hidden><button class="cm-b cm-t cm-mk-self" type="button" data-mark="self" title="Решил сам (1 в статистике)">✓ Сам</button><button class="cm-b cm-t cm-mk-help" type="button" data-mark="help" title="Решил с подсказкой (½ в статистике)">С подсказкой</button><button class="cm-b cm-t cm-mk-no" type="button" data-mark="no" title="Не решил">✗ Не решил</button></span>
         <button class="cm-b cm-t" type="button" data-c="blank" title="Чистый лист под этой задачей (N)">+ Лист</button>
         <button class="cm-b cm-t" type="button" data-c="rmitem" title="Убрать с этой доски" hidden></button>
         <button class="cm-b cm-t" type="button" data-c="unblank" title="Удалить этот чистый лист" hidden>Удалить лист</button>
@@ -500,6 +564,7 @@
       <div class="cm-flash" role="status" hidden></div>
       <div class="cm-cur" hidden></div>`;
     document.body.appendChild(root);
+    showView();
     const q = s => root.querySelector(s);
     board = q('.cm-board'); col = q('.cm-stack'); cv = q('.cm-cv'); live = q('.cm-live'); cursor = q('.cm-cur');
     ctx = cv.getContext('2d'); lctx = live.getContext('2d');
@@ -603,6 +668,7 @@
     if (i === cur) return;
     cur = i;
     root.querySelector('.cm-ans').hidden = true;
+    if (L.who) markBox();
     ui();
   }
 
@@ -705,7 +771,7 @@
     let g = 40 * V.z;
     while (g < 18) g *= 2;
     board.style.backgroundSize = `${g}px ${g}px`;
-    board.style.backgroundPosition = `${V.x - g / 2}px ${V.y - g / 2}px`;
+    board.style.backgroundPosition = view.bg === 'grid' ? `${V.x}px ${V.y}px` : `${V.x - g / 2}px ${V.y - g / 2}px`;
     root.querySelector('.cm-pct').textContent = Math.round(V.z * 100) + '%';
     paint();
     ui();
@@ -731,7 +797,7 @@
     if (!n) return;
     g.save();
     g.lineCap = g.lineJoin = 'round';
-    g.strokeStyle = g.fillStyle = st.m === 'er' ? '#000' : st.c;
+    g.strokeStyle = g.fillStyle = st.m === 'er' ? '#000' : g === ctx || g === lctx ? inkOn(st.c) : st.c;   // в PDF — цвета как есть
     if (st.m === 'er') g.globalCompositeOperation = 'destination-out';
     if (st.m === 'hl') g.globalAlpha = 0.33;
     g.lineWidth = st.w;
@@ -1387,7 +1453,7 @@
     if (THICK[tool]) {
       const [a, z] = THICK[tool], inp = root.querySelector('.cm-o-sz input'), dot = root.querySelector('.cm-o-sz i'), d = 3 + thick[tool] * 27 / z;
       inp.min = a; inp.max = z; inp.value = thick[tool];
-      dot.style.cssText = `width:${d}px;height:${d}px;background:${color};opacity:${tool === 'hl' ? 0.4 : 1}`;
+      dot.style.cssText = `width:${d}px;height:${d}px;background:${inkOn(color)};opacity:${tool === 'hl' ? 0.4 : 1}`;
     }
     on('[data-part]', d => d.part === s.part);
     root.querySelector('.cm-parts').hidden = !theory.length || !tasks.length;
@@ -1410,13 +1476,18 @@
     c('ans')[0].hidden = c('sol')[0].hidden = c('blank')[0].hidden = student();
     c('follow')[0].hidden = !student();
     c('follow')[0].setAttribute('aria-pressed', String(student() && net.follow));
-    const W2 = L.who && !student();
+    const W2 = L.who && !student(), kids = W2 ? L.who.kids() : [], group = kids.length > 1;
     c('who')[0].hidden = !W2;
-    if (W2) c('who')[0].textContent = L.who.sid ? '👤 ' + L.who.sname : '👤 Ученик?';
+    if (W2) c('who')[0].textContent = !kids.length ? '👤 Ученик?' : group ? `👥 ${kids.length} ${kids.length < 5 ? 'ученика' : 'учеников'}` : '👤 ' + kids[0][1];
+    c('look')[0].setAttribute('aria-pressed', String(!root.querySelector('.cm-lookbox').hidden));
     c('who')[0].setAttribute('aria-pressed', String(!root.querySelector('.cm-whobox').hidden));
-    const mk = root.querySelector('.cm-marks'), m = W2 && s.t ? (L.who.marks()[s.t.id] || {}).m : '';
-    mk.hidden = !W2 || !s.t;
-    on('[data-mark]', d => d.mark === m);
+    const mk = root.querySelector('.cm-marks'), m = W2 && s.t && !group ? ((L.who.marks()[s.t.id] || {})[(kids[0] || [])[0]] || {}).m : '';
+    mk.hidden = !W2 || !s.t || group;
+    mk.querySelectorAll('[data-mark]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mark === m)));
+    const gb = c('marks')[0], gm = group && s.t ? L.who.marks()[s.t.id] || {} : {};
+    gb.hidden = !W2 || !s.t || !group;
+    if (!gb.hidden) gb.textContent = `Итоги: ${kids.filter(k => (gm[k[0]] || {}).m).length} из ${kids.length}`;
+    gb.setAttribute('aria-pressed', String(!root.querySelector('.cm-markbox').hidden));
     c('share')[0].hidden = !L.share;
     c('share')[0].textContent = net && net.peers ? `Ученики: ${net.peers}` : 'Ученикам';
     c('share')[0].setAttribute('aria-pressed', String(!!net));
@@ -1446,11 +1517,14 @@
     else if (d.part) goPart(d.part);
     else if (d.shape) { shape = d.shape; ui(); }
     else if (d.color) setColor(d.color);
-    else if (d.mark) setMark(d.mark);
-    else if (d.sid) linkTo(+d.sid);
+    else if (d.mark) setMark(d.mark, +d.for || 0);
+    else if (d.sid) pickSid(b);
+    else if (d.grp) pickGroup(d.grp);
+    else if (d.bg) setView({ bg: d.bg });
+    else if (d.dark) setView({ dark: d.dark === '1' });
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, who: toggleWho, unlink: () => linkTo(0), mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
       clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: inkOf(S()).filter(st => !canEdit(st)) }); } },
     }[d.c] || (() => {}))();
   }
@@ -1484,7 +1558,8 @@
   // lesson — урок {id, topic, title, exam} или доска без урока {id, title, exam, board: true, rename, back — адрес после закрытия};
   // у доски items — её состав (buildBlocks), ids — тот же состав кодами, setIds(ids) — сохранить, at — код, с которого начать;
   // sections — разделы конспекта [{title, html}]; share — у учителя: {key(), url(код), id — уже открытая ученикам, remember(код), forget()};
-  // live — у ученика: {id, by}; who — у доски ученика: {sid, sname, key(), marks(), link(sid, имя), mark(задача, итог, день)}
+  // live — у ученика: {id, by}; who — у доски ученика или группы: {kids() — [[tg_id, имя]], key(), marks() — {задача: {tg_id: итог}},
+  //   link(kids), mark(задача, tg_id, итог, день)}
   async function open(lesson, list, sections) {
     if (L) saveNow();
     leaveNet();

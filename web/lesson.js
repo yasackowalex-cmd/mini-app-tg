@@ -310,7 +310,7 @@
       const items = await boardItems(b.ids);
       if (new URLSearchParams(location.hash.slice(1)).get('board') !== p.get('board')) return;
       const keep = f => { const now = getBoards(), x = now.find(y => y.id === id); if (x) { f(x); setBoards(now); } };
-      const who = b.who ? whoOf(id, keep) : null;
+      const who = whoOf(id, keep);   // итоги задач — и на доске ученика, и на доске группы
       window.classMode.open({
         id, title: b.title, exam: boardExam(b.ids), board: true, back: boardBack, share: shareOf(id), items, ids: b.ids, at, who,
         rename: title => keep(x => { x.title = title; }), setIds: ids => keep(x => { x.ids = ids; }),
@@ -319,46 +319,46 @@
     }).catch(() => {});
   }
 
-  // ---- работа на занятии: доска ученика связана с учеником из приложения (sid, sname), итоги задач — marks ----
-  // marks: {задача: {m: 'self' | 'help' | 'no' | null, at — время итога (с), sent — дошёл до сервера}}; m null — итог сняли.
-  // Итог пишется ученику в журнал ответов (сервер board "mark"); не дошёл — отправится при следующем открытии доски.
+  // ---- работа на занятии: доска связана с учениками из приложения (kids — [[tg_id, имя]], на занятии в группе — несколько),
+  // итоги задач — marks: {задача: {tg_id: {m: 'self' | 'help' | 'no' | null, at — время итога (с), sent — дошёл до сервера}}};
+  // m null — итог сняли. Итог пишется ученику в журнал ответов (сервер board "mark"); не дошёл — отправится при следующем открытии доски.
   function whoOf(id, keep) {
     const b = () => getBoards().find(x => x.id === id) || {};
     const key = () => getJson('cmKey', null);
     const send = (sid, tid, x) => window.boardLive.req({ board: 'mark', key: key(), tg_id: sid, task_id: tid, mark: x.m, at: x.at }).then(r => r.fail === undefined);
+    const done = (tid, sid, x) => keep(y => { const z = y.marks && y.marks[tid] && y.marks[tid][sid]; if (z && z.at === x.at && z.m === x.m) z.sent = true; });
     const w = {
-      get sid() { return b().sid || 0; },
-      get sname() { return b().sname || ''; },
+      kids: () => b().kids || [],
       key,
       marks: () => b().marks || {},
       // итог задачи; day — день занятия 'ГГГГ-ММ-ДД': итог, поставленный позже, записывается днём занятия
-      async mark(tid, m, day) {
+      async mark(tid, sid, m, day) {
         const now = Date.now(), d = day ? new Date(day + 'T12:00') : null;
         const at = Math.floor((d && d.toDateString() !== new Date(now).toDateString() && d < now ? +d : now) / 1000);
         const x = { m, at, sent: false };
-        keep(y => { y.marks = { ...(y.marks || {}), [tid]: x }; });
-        if (!w.sid || !key()) return false;
-        const ok = await send(w.sid, tid, x);
-        if (ok) keep(y => { if (y.marks && y.marks[tid] && y.marks[tid].at === at && y.marks[tid].m === m) y.marks[tid].sent = true; });
+        keep(y => { const all = y.marks || (y.marks = {}); all[tid] = { ...(all[tid] || {}), [sid]: x }; });
+        if (!key()) return false;
+        const ok = await send(sid, tid, x);
+        if (ok) done(tid, sid, x);
         return ok;
       },
-      // связать с учеником (0 — отвязать): итоги переезжают от прежнего ученика к новому
-      async link(sid, sname) {
-        const old = w.sid, mk = w.marks();
-        keep(y => { y.sid = sid; y.sname = sname; Object.values(y.marks || {}).forEach(x => { x.sent = false; }); });
-        let ok = true;
-        if (old && key()) for (const [tid, x] of Object.entries(mk)) if (x.m) ok = await send(old, tid, { m: null, at: x.at }) && ok;
-        return (await w.resend()) && ok;
+      // кто на занятии: у убранных из списка итоги снимаются и с сервера
+      async link(kids) {
+        const was = w.kids(), gone = was.filter(k => !kids.some(n => n[0] === k[0])).map(k => k[0]), at = Math.floor(Date.now() / 1000);
+        keep(y => { y.kids = kids; Object.values(y.marks || {}).forEach(mk => gone.forEach(sid => { if (mk[sid]) mk[sid] = { m: null, at, sent: false }; })); });
+        return w.resend();
       },
       async resend() {
-        if (!w.sid || !key()) return true;
+        if (!key()) return true;
         let ok = true;
-        for (const [tid, x] of Object.entries(w.marks())) {
+        for (const [tid, mk] of Object.entries(w.marks())) for (const [sid, x] of Object.entries(mk)) {
           if (x.sent) continue;
-          const sid = w.sid, done = await send(sid, tid, x);
-          ok = ok && done;
-          if (done) keep(y => { const z = y.marks && y.marks[tid]; if (z && z.at === x.at && z.m === x.m && y.sid === sid) z.sent = true; });
+          const sent = await send(+sid, tid, x);
+          ok = ok && sent;
+          if (sent) done(tid, sid, x);
         }
+        // снятые итоги, дошедшие до сервера, больше не нужны
+        keep(y => { Object.entries(y.marks || {}).forEach(([tid, mk]) => { Object.keys(mk).forEach(sid => { if (mk[sid].sent && !mk[sid].m) delete mk[sid]; }); if (!Object.keys(mk).length) delete y.marks[tid]; }); });
         return ok;
       },
     };
