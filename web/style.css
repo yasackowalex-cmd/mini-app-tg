@@ -903,6 +903,30 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm-dark .cm-b.cm-mk-help[aria-pressed="true"] { background: #F29900; color: #fff; }
 .cm-dark .cm-b.cm-mk-no[aria-pressed="true"] { background: #C5221F; color: #fff; }
 .cm-dark .cm-b.cm-main { background: #0066FF; color: #fff; }
+/* ---- разминка: формулы и единицы (web/drill.js); окно — то же, что у справки (.rf-modal) ---- */
+.tabs .tab-drill { margin-left: auto; }
+.tabs .tab-drill + .tab-ref { margin-left: 0; }
+@media (max-width: 560px) { .tabs .tab-drill span { display: none; } }
+.dr-sheet { min-height: 60vh; }
+.dr-start { display: flex; flex-direction: column; gap: 12px; padding: 4px 0; }
+.dr-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.dr-chip { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line, #E1E4EC); background: var(--card, #fff); color: var(--text, #1B1F3B); cursor: pointer; }
+.dr-chip[aria-pressed="true"] { background: var(--acc-grad, var(--blue, #0066FF)); border-color: transparent; color: #fff; }
+.dr-go { align-self: flex-start; margin-top: 4px; }
+.dr-meta { margin: 0; font-size: 14px; }
+.dr-prog { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted, #5B6075); margin: 4px 0 12px; }
+.dr-prog .bar { flex: 1; margin: 0; }
+.dr-card { background: var(--card, #fff); border: 1px solid var(--line, #E1E4EC); border-left: 4px solid var(--blue, #0066FF); border-radius: 14px; padding: 18px 16px 22px; min-height: 180px; display: flex; flex-direction: column; gap: 14px; cursor: pointer; }
+.dr-card.open { cursor: default; }
+.dr-k { font: 600 13px/1.2 Oswald, sans-serif; letter-spacing: .04em; text-transform: uppercase; color: var(--muted, #5B6075); }
+.dr-q { font-size: 20px; font-weight: 700; line-height: 1.3; }
+.dr-a { font-size: 22px; padding-top: 14px; border-top: 1px dashed var(--line, #E1E4EC); overflow-x: auto; }
+.dr-a .katex { font-size: 1.15em; }
+.dr-btns { display: flex; gap: 10px; margin-top: 14px; }
+.dr-btns .btn { flex: 1; padding: 12px; font-size: 16px; }
+.dr-no { color: var(--red, #D92D20); }
+.dr-end { text-align: center; padding: 30px 0 10px; }
+.dr-score { font-size: 20px; margin: 0 0 8px; }
 
 /* ---- Фото решений 2 части (web/p2photo.js) ---- */
 .p2ph { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
