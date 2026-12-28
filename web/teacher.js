@@ -265,14 +265,29 @@
     const w = waitOf(s.tg_id).length;
     return w ? `<p class="small"><b class="waitc">2 часть: не проверено ${w}</b> <button class="btn" type="button" data-act="go-check">Проверить</button></p>` : '';
   }
-  function gradeP2(sid, task, score) {
-    window.tgApi('p2_grade', { tg_id: Number(sid), task_id: task, score }).then(r => {
-      if (!r) { const t = tg(); if (t && t.showAlert) t.showAlert('Не получилось сохранить балл. Если не помогает, обновите код функции в Supabase.'); return; }
+  // marks — пометки пером на фото решения (из просмотра фото); без них прежние пометки не трогаются
+  function gradeP2(sid, task, score, marks) {
+    const body = { tg_id: Number(sid), task_id: task, score };
+    if (marks !== undefined) body.marks = marks;
+    return window.tgApi('p2_grade', body).then(r => {
+      if (!r) {
+        const t = tg();
+        if (marks === undefined && t && t.showAlert) t.showAlert('Не получилось сохранить балл. Если не помогает, обновите код функции в Supabase.');
+        return false;
+      }
       const e = p2Get(sid, task);
-      if (e) e[3] = score;
+      if (e) { e[3] = score; if (marks !== undefined) e[7] = marks; }
       (data.logs[sid] || (data.logs[sid] = [])).unshift([task, score === e[4] ? 1 : 0, Math.floor(Date.now() / 1000)]);
       render();
+      return true;
     });
+  }
+  // фото решения во весь экран: перо, ластик и балл внизу
+  function checkPhotos(sid, task) {
+    const e = p2Get(sid, task), s = data.byId[sid];
+    if (!e || !e[6]) return;
+    window.p2Photo.view({ photos: e[6], marks: e[7], edit: true, max: e[4], score: has(e[3]) ? e[3] : null,
+      title: s ? name(s) : '', onScore: (g, marks) => gradeP2(sid, task, g, marks) });
   }
 
   // ---- вид «Проверка»: ответы на 2 часть, которые ждут балла учителя ----
@@ -303,6 +318,8 @@
       <div class="q-head">${n ? `<span class="chip num">№ ${n} из ${place.ids.length}</span>` : ''}${task ? `<span class="chip kim">КИМ ${task.kim}</span>` : ''}<span class="cnt">сдано ${shortDate(ts)}</span></div>
       ${cond ? `<div class="cond">${cond.html}</div>${cond.rest.length ? `<div class="figs">${cond.rest.map(src => `<img src="${src}" alt="Рисунок к задаче">`).join('')}</div>` : ''}` : `<p class="muted small">Задачи ${esc(t)} больше нет в банке.</p>`}
       <div class="q-ans"><b>Ответ ученика</b>${esc(a.replace(/\s*\(пробник\)\s*$/, '')) || '—'}</div>
+      ${e[6] && e[6].length ? `<div class="q-ph"><span class="p2-ths">${window.p2Photo.thumbs(e[6], e[7])}</span>
+        <button class="btn hint" type="button" data-act="p2ph">✏ Проверить фото (${e[6].length})</button></div>` : ''}
       ${task && R.hasSol(task) ? `<details class="q-sol" data-key="${esc(key)}" data-task="${esc(t)}"${shownSol.has(key) ? ' open' : ''}><summary>Решение</summary><div class="cond">${task.solution ? R.solutionHtml(task) : ''}</div></details>` : ''}
       <div class="q-row"><span class="cnt">Сам поставил: ${has(self) ? `<b>${self} из ${max}</b>` : 'не поставил'}. Ваш балл:</span>${Array.from({ length: max + 1 }, (_, g) =>
         `<button class="btn" type="button" data-act="p2g" data-score="${g}" aria-pressed="${tch === g}">${g}</button>`).join('')}</div></div>`;
@@ -771,13 +788,16 @@
     }
   }, true);
   $('t-body').addEventListener('click', e => {
+    const th = e.target.closest('.q-ph [data-ph]');
+    if (th) { checkPhotos(th.closest('.t-item').dataset.id.slice(1), th.closest('[data-task]').dataset.task); return; }
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const id = b.closest('.t-item').dataset.id, act = b.dataset.act;
     const hw = data.homework.find(x => x.id === id);
     if (act === 'rp-done' || act === 'rp-undo') { resolveReport(id.slice(1), act === 'rp-done'); return; }
     if (act === 'rp-open') { const r = data.reports.find(x => 'r' + x.id === id); setTab('bank'); window.bankView.show('Ошибка в задаче ' + r.task_id, [r.task_id], true); return; }
-    if (act === 'p2g') { gradeP2(id.slice(1), b.closest('[data-task]').dataset.task, +b.dataset.score); return; }
+    if (act === 'p2ph') { checkPhotos(id.slice(1), b.closest('[data-task]').dataset.task); return; }
+        if (act === 'p2g') { gradeP2(id.slice(1), b.closest('[data-task]').dataset.task, +b.dataset.score); return; }
     if (act === 'go-check') { viewMode = 'check'; checkOpen.add(id.slice(1)); openId = null; render(); return; }
     if (act === 'lesson-open') { location.hash = '#lesson=' + id.slice(1); return; }
     if (act === 'toggle') { openId = openId === id ? null : id; confirmDel = null; editId = null; exFormId = null; render(); return; }
