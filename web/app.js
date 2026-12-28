@@ -560,6 +560,45 @@
   }
   let variantsAsked = false;
 
+  // Цель по баллу (в браузере ученика): тестовый балл ЕГЭ или отметка ОГЭ. Подсказка — какие номера освоить,
+  // чтобы к прогнозу добавились недостающие первичные баллы. Сначала «пора повторить» (освоены, нужно лишь
+  // освежить), потом номера в работе ближе к порогу, с бо́льшим весом в баллах; набираем, пока не хватит.
+  const GOAL_KEY = 'goal_' + EXAM;
+  const GOAL_OPTS = OGE ? [3, 4, 5] : [40, 50, 60, 65, 70, 75, 80, 85, 90, 95, 100];
+  const goalGet = () => { const v = +localStorage.getItem(GOAL_KEY); return GOAL_OPTS.includes(v) ? v : 0; };
+  const goalPrimary = g => {   // наименьший первичный балл, дающий цель
+    for (let p = 0; p <= KIM_MAX; p++) if (OGE ? ogeMark(p) >= g : testScore(p) >= g) return p;
+    return KIM_MAX;
+  };
+  function goalPlan(ks, kims, score, goal) {
+    const gap = goalPrimary(goal) - score;
+    if (gap <= 0) return { gap, pick: [] };
+    const ready = (k, s) => s.state === 'stale' ? 1
+      : s.state === 'none' ? 0 : Math.min(1, s.solved / KIM_NEED(k)) * Math.min(1, s.acc / KIM_MIN_ACC);
+    const cand = kims.filter(k => ks[k].state !== 'done')
+      .map(k => ({ k, w: KP[k] * (0.5 + ready(k, ks[k])) }))
+      .sort((a, b) => b.w - a.w || KP[b.k] - KP[a.k] || a.k - b.k);
+    const pick = [];
+    let got = 0;
+    for (const c of cand) { if (got >= gap) break; pick.push(c.k); got += KP[c.k]; }
+    return { gap, pick };
+  }
+  function goalHtml(ks, kims, score) {
+    const goal = goalGet();
+    const opts = `<option value="0">—</option>` + GOAL_OPTS.map(v => `<option value="${v}"${v === goal ? ' selected' : ''}>${OGE ? `«${v}»` : v}</option>`).join('');
+    const sel = `<label class="goal-sel">🎯 Цель <select id="goal-select">${opts}</select></label>`;
+    if (!goal) return { html: `<div class="goal">${sel}</div>`, pick: [] };
+    const { gap, pick } = goalPlan(ks, kims, score, goal);
+    const tail = gap <= 0 ? '<span class="goal-ok">✓ достигнута</span>'
+      : `<span>+${gap} ${balls(gap)}: освоить ${pick.slice(0, 4).map(k => `<a href="#kim=${k}${OGE ? '&exam=ОГЭ' : ''}">№ ${k}</a>`).join(', ')}${pick.length > 4 ? ` и ещё ${pick.length - 4}` : ''}</span>`;
+    return { html: `<div class="goal">${sel} ${tail}</div>`, pick };
+  }
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'goal-select') return;
+    try { localStorage.setItem(GOAL_KEY, e.target.value); } catch (x) { /* без хранилища цель не запомнится */ }
+    renderProgress();
+  });
+
   function renderProgress() {
     const box = $('progress');
     document.querySelector('#tabs [data-tab="progress"]').hidden = !prog();
@@ -574,11 +613,12 @@
     const ks = kimStats(p, window.tgLog), kims = Object.keys(KP);
     const done = kims.filter(k => ks[k].state === 'done');
     const score = done.reduce((a, k) => a + KP[k], 0);
+    const goal = goalHtml(ks, kims, score);
     const cells = kims.map(k => {
       const s = ks[k], hint = !s.n ? 'не начат'
         : `решено ${s.solved} разных задач (нужно ${KIM_NEED(k)}), верных ${Math.round(100 * s.acc)}%` +
           (s.state === 'stale' ? ', пора повторить' : s.state === 'done' ? ', освоен' : '');
-      return `<a class="kc ${s.state}" href="#kim=${k}${OGE ? '&exam=ОГЭ' : ''}" title="№ ${k}: ${hint}"><b>${k}</b><small>${KP[k]} б</small>` +
+      return `<a class="kc ${s.state}${goal.pick.includes(k) ? ' goal' : ''}" href="#kim=${k}${OGE ? '&exam=ОГЭ' : ''}" title="№ ${k}: ${hint}"><b>${k}</b><small>${KP[k]} б</small>` +
         (s.stars ? `<i class="stars">${'★'.repeat(s.stars)}</i>` : '') + `</a>`;
     }).join('');
 
@@ -609,8 +649,9 @@
       <div class="total"><div class="big-num">${score} из ${KIM_MAX} / ${OGE ? `«${ogeMark(score)}»` : `${testScore(score)} из 100`}</div></div>
       ${bar(score, KIM_MAX, true)}
       <div class="cnt">Освоено номеров: <b>${done.length}</b> из ${kims.length}</div>
+      ${goal.html}
       <div class="kgrid">${cells}</div>
-      <p class="legend"><span class="kc done"></span> освоен <span class="kc stale"></span> пора повторить <span class="kc work"></span> в работе <span class="kc none"></span> не начат</p>
+      <p class="legend"><span class="kc done"></span> освоен <span class="kc stale"></span> пора повторить <span class="kc work"></span> в работе <span class="kc none"></span> не начат${goal.pick.length ? ' <span class="kc goal"></span> для цели' : ''}</p>
       ${exHtml}
       <h3 class="ph">Банк задач</h3>
       <div class="cnt">Решено <b>${solved}</b> из ${bank.length} задач · ${pct(solved, bank.length)}%</div>
