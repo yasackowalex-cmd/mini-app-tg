@@ -179,6 +179,9 @@
       ${selfMax(t) ? `<div class="grade" hidden><span>Сравните своё решение с разбором и поставьте себе балл:</span>${
         Array.from({ length: selfMax(t) + 1 }, (_, g) => `<button type="button" class="btn" data-grade="${g}" aria-pressed="false">${g}</button>`).join('')}</div>` : ''}
       ${selfMax(t) ? '<p class="tgrade" hidden></p>' : ''}
+      ${selfMax(t) ? `<div class="p2ph" hidden><span class="p2-ths"></span>
+        <label class="btn p2-add">📷 Фото решения<input type="file" accept="image/*" multiple hidden></label>
+        <span class="p2-msg small"></span></div>` : ''}
       <div class="id">${t.id}<button class="rep-btn" type="button" data-rep>⚠ Ошибка в задаче</button></div>
       <form class="rep" hidden><textarea name="text" rows="2" maxlength="1000"
         placeholder="Что не так: неверный ответ, опечатка, не виден рисунок…" aria-label="Что не так в задаче"></textarea>
@@ -190,6 +193,10 @@
       if (e.target.closest('[data-rep]')) { const r = el.querySelector('form.rep'); r.hidden = !r.hidden; if (!r.hidden) r.elements.text.focus(); return; }
       const g = e.target.closest('[data-grade]');
       if (g) { saveGrade(el, t, Number(g.dataset.grade)); return; }
+      const pd = e.target.closest('[data-phdel]');
+      if (pd) { delPhoto(el, t, pd.dataset.phdel); return; }
+      const ph = e.target.closest('[data-ph]');
+      if (ph) { const r = p2Of(t); window.p2Photo.view({ photos: r.ph, marks: r.mk, title: r.teacher !== null && r.teacher !== undefined ? `Учитель проверил: ${r.teacher} из ${r.max}` : 'Фото решения' }); return; }
       const b = e.target.closest('[data-show]');
       if (!b) return;
       const part = el.querySelector(`[data-part="${b.dataset.show}"]`);
@@ -218,6 +225,8 @@
         el.querySelector('.rep-btn').textContent = '✓ Сообщение отправлено учителю';
       });
     });
+    const pin = el.querySelector('.p2-add input');
+    if (pin) pin.addEventListener('change', () => { const fs = [...pin.files]; pin.value = ''; addPhotos(el, t, fs); });
     const f = el.querySelector('form.try');
     if (f) f.addEventListener('submit', e => {
       e.preventDefault();
@@ -305,15 +314,68 @@
     fillParts(el, t).then(() => { sol.hidden = false; b.setAttribute('aria-expanded', 'true'); });
     showGrade(el);
     if (!window.tgApi || !window.tgP2) return Promise.resolve();
-    window.tgP2[t.id] = { a: v.trim().slice(0, 2000), self: null, teacher: null, max: selfMax(t) };
+    // фото решения остаются при новом ответе
+    const was = window.tgP2[t.id] || {};
+    window.tgP2[t.id] = { a: v.trim().slice(0, 2000), self: null, teacher: null, max: selfMax(t), ph: was.ph, mk: was.mk };
     el.querySelectorAll('[data-grade]').forEach(x => x.setAttribute('aria-pressed', 'false'));
     markP2(el, t);
     // через очередь (tg.js), как и ответы первой части: не потеряется при обрыве связи
     window.tgQueue('p2_submit', { task_id: t.id, answer: v, max: selfMax(t) });
     return Promise.resolve();
   }
+  // ---- Фото решения (web/p2photo.js): ученик снимает решение на бумаге, учитель проверяет его пером ----
+  // Фото уходит сразу, не через очередь: в localStorage оно не поместится. Не ушло — ученик видит и пробует снова.
+  const PHOTO_MAX = 4;
+  async function addPhotos(el, t, files) {
+    const msg = el.querySelector('.p2-msg'), add = el.querySelector('.p2-add');
+    if (!window.tgApi) { msg.textContent = 'Фото можно сдать только из Телеграма, после входа.'; return; }
+    for (const file of files) {
+      const r = p2Of(t);
+      if (r && (r.ph || []).length >= PHOTO_MAX) { msg.textContent = `Не больше ${PHOTO_MAX} фото к задаче.`; break; }
+      add.classList.add('loading');
+      msg.textContent = 'Отправляю фото…';
+      let img;
+      try { img = await window.p2Photo.compress(file); } catch (e) { add.classList.remove('loading'); msg.textContent = 'Это не похоже на фото. Выберите снимок решения.'; continue; }
+      const res = await window.tgApi('p2_photo', { task_id: t.id, max: selfMax(t), img });
+      add.classList.remove('loading');
+      if (!res) { msg.textContent = 'Фото не отправилось. Проверьте интернет и попробуйте ещё раз.'; return; }
+      // сервер сдал задачу на проверку (и прочерк вместо ответа, если ответа не было)
+      if (!window.tgP2[t.id]) window.tgP2[t.id] = { a: '—', self: null, teacher: null, max: selfMax(t) };
+      Object.assign(window.tgP2[t.id], { ph: res.photos, teacher: null });
+      msg.textContent = '';
+      markP2(el, t);
+    }
+    // как «Сдать ответ»: открыть решение и кнопки самооценки
+    const sol = el.querySelector('[data-part="answer"]'), b = el.querySelector('[data-show="answer"]');
+    if (p2Of(t)) fillParts(el, t).then(() => { sol.hidden = false; b.setAttribute('aria-expanded', 'true'); showGrade(el); });
+  }
+  function delPhoto(el, t, name) {
+    const r = p2Of(t), msg = el.querySelector('.p2-msg');
+    if (!r || !window.tgApi) return;
+    msg.textContent = 'Убираю фото…';
+    window.tgApi('p2_photo_del', { task_id: t.id, name }).then(res => {
+      if (!res) { msg.textContent = 'Не получилось убрать фото. Попробуйте ещё раз.'; return; }
+      r.ph = (r.ph || []).filter(p => p[0] !== name);
+      if (r.mk) delete r.mk[name];
+      msg.textContent = '';
+      markP2(el, t);
+    });
+  }
+  function markPhotos(el, t) {
+    const box = el.querySelector('.p2ph');
+    if (!box) return;
+    // сдавать фото можно, когда сервер хранит 2 часть (в Телеграме после входа)
+    box.hidden = !(window.tgApi && window.tgP2);
+    if (box.hidden) return;
+    const r = p2Of(t), ph = (r && r.ph) || [];
+    box.querySelector('.p2-ths').innerHTML = window.p2Photo.thumbs(ph, r && r.mk, true);
+    box.querySelector('.p2-add').hidden = ph.length >= PHOTO_MAX;
+    box.querySelector('.p2-add').firstChild.textContent = ph.length ? '📷 Ещё фото' : '📷 Фото решения';
+  }
+
   // сданный ответ в поле и балл учителя под задачей
   function markP2(el, t) {
+    markPhotos(el, t);
     const r = p2Of(t), box = el.querySelector('.tgrade');
     if (!r || !box) return;
     const f = el.querySelector('form.try');
@@ -321,7 +383,8 @@
     box.hidden = false;
     const has = x => x !== null && x !== undefined;
     box.className = 'tgrade' + (has(r.teacher) ? ' done' : '');
-    box.textContent = has(r.teacher) ? `Учитель проверил: ${r.teacher} из ${r.max}`
+    const mk = r.mk && (r.ph || []).some(p => r.mk[p[0]] && r.mk[p[0]].length);
+    box.textContent = has(r.teacher) ? `Учитель проверил: ${r.teacher} из ${r.max}${mk ? '. Пометки — на фото решения' : ''}`
       : has(r.self) ? 'Ответ сдан, ждёт проверки учителем' : 'Ответ сдан: поставьте себе балл по решению';
   }
 
