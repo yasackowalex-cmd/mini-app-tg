@@ -137,6 +137,21 @@
       ${two ? `<div class="cols">${two}</div>` : ''}</section>`;
   }
 
+  // ---- работа на занятиях: итоги задач, которые учитель отметил на доске ----
+  function lessons() {
+    const L = D.cls || [];
+    if (!L.length) return '';
+    const t = [1, 2, 3].map(i => L.reduce((a, x) => a + x[i], 0)), all = t[0] + t[1] + t[2];
+    const rows = L.slice(0, 12).map(([d, a, b, c, ks]) => { const n = a + b + c;
+      return `<li><span class="nm">${ddmmyy(dayTs(d))}${ks.length ? ` <small>№ ${ks.join(', ')}</small>` : ''}</span>
+        <span class="hb st"><span class="good" style="width:${pct(a, n)}%"></span><span class="mid" style="width:${pct(b, n)}%"></span><span class="low" style="width:${pct(c, n)}%"></span></span>
+        <span class="pv"><b>${a} из ${n}</b> сам${b ? ` <small>с подсказкой ${b}</small>` : ''}${c ? ` <small>не решил ${c}</small>` : ''}</span></li>`; }).join('');
+    return `<section class="blk"><h2>Работа на занятиях</h2>
+      <p class="sub">${L.length} ${plural(L.length, 'занятие', 'занятия', 'занятий')}, задач <b>${all}</b>: сам <b>${t[0]}</b>, с подсказкой <b>${t[1]}</b>, не решил <b>${t[2]}</b></p>
+      <ul class="hbars hw">${rows}</ul>${L.length > 12 ? `<p class="sub">и ещё ${L.length - 12}</p>` : ''}
+      <p class="legend"><span class="sq cg"></span> сам <span class="sq cm"></span> с подсказкой <span class="sq cl"></span> не решил</p></section>`;
+  }
+
   // ---- домашние задания ----
   function homework() {
     if (!D.hw.length) return '';
@@ -160,8 +175,8 @@
       <div class="date">${dateLong(D.at)}</div></header>
     <h1>${esc(D.name)}</h1><p class="who">${D.grade ? `${esc(D.grade)} класс · ` : ''}отчёт об успехах</p>
     ${D.n ? tiles() : '<p class="sub">В приложении задач ещё не решал.</p>'}
-    ${exams()}${D.n ? activity() + kims() + sections() : ''}${homework()}${note()}
-    <footer class="rf">Отчёт составлен ${dateLong(D.at)} по ответам в Телеграм-приложении @physics_is_phun_bot</footer>`;
+    ${exams()}${D.n ? activity() + kims() + sections() : ''}${lessons()}${homework()}${note()}
+    <footer class="rf">Отчёт составлен ${dateLong(D.at)} по ответам в Телеграм-приложении @physics_is_phun_bot${(D.cls || []).length ? " и итогам занятий" : ""}</footer>`;
 
   // комментарий — в адрес (чтобы попал в пересылаемую ссылку) и в печатную версию
   let tmr = 0;

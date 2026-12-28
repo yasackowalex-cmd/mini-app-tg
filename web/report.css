@@ -71,6 +71,8 @@ h3 { font-size: 14px; margin: 10px 0 4px; }
 .hb { height: 10px; border-radius: 5px; background: #EEF0F4; overflow: hidden; }
 .hb span { display: block; height: 100%; border-radius: 5px; }
 .hb .good { background: var(--good); } .hb .mid { background: var(--mid); } .hb .low { background: var(--low); }
+.hb.st { display: flex; } .hb.st span { border-radius: 0; }
+.legend .sq.cg { background: var(--good); } .legend .sq.cm { background: var(--mid); } .legend .sq.cl { background: var(--low); }
 .hbars .pv small { color: var(--muted); }
 .stars { color: var(--orange); letter-spacing: -1px; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
