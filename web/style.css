@@ -824,14 +824,14 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm-holder { position: absolute; left: -9999px; top: 0; width: 1100px; visibility: hidden; }
 .cm-shot { width: 1100px; background: #fff; }
 .cm-shot .cm-card, .cm-holder .cm-card { position: relative; box-shadow: none; border-radius: 0; }
-.cm-scr { display: none; }
+.cm-left .cm-scr { display: none; }
 /* смарт-доска: крупные кнопки, чтобы попадать пальцем стоя у экрана */
 @media (min-width: 701px) {
   .cm-big .cm-b { width: 56px; height: 56px; }
   .cm-big .cm-b svg { width: 30px; height: 30px; }
   .cm-big .cm-b.cm-t { width: auto; padding: 0 16px; font-size: 19px; }
   .cm-big .cm-ttl, .cm-big .cm-name { font-size: 19px; }
-  .cm-big .cm-scr { display: inline-flex; gap: 2px; }
+  .cm-big .cm-left .cm-scr { display: flex; }
   .cm-big .cm-opt { left: 88px; }
   .cm-big .cm-col i { width: 34px; height: 34px; }
   .cm-big .cm-o-sz input { width: 36px; height: 130px; }
@@ -844,7 +844,6 @@ html.cm-open, html.cm-open body { overflow: hidden; }
   .cm-big .cm-b { width: 48px; height: 48px; }
   .cm-big .cm-b.cm-t { padding: 0 10px; font-size: 17px; }
   .cm-big .cm-o-sz input { height: 90px; }
-  .cm-big .cm-scr { display: none; }   /* на узкой доске место нужно отметкам «Сам / С подсказкой» */
 }
 @media (max-width: 700px) {
   .cm-ttl, .cm-zoom, [data-c="full"] { display: none; }

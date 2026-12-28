@@ -402,7 +402,7 @@
     box.innerHTML = `<p>Фон</p><div class="cm-share-b">${Object.entries(BGS).map(([k, t]) => b(`data-bg="${k}"`, t, view.bg === k)).join('')}</div>
       <p class="cm-look-h">Тема</p><div class="cm-share-b">${b('data-dark="0"', 'Светлая', !view.dark)}${b('data-dark="1"', 'Тёмная', view.dark)}</div>
       <p class="cm-look-h">Экран</p><div class="cm-share-b">${b('data-big="0"', 'Обычный', !view.big)}${b('data-big="1"', 'Смарт-доска', !!view.big)}</div>
-      ${view.big ? '<p class="cm-look-h">Ладонь стирает, два пальца двигают доску.</p>' : ''}`;
+      ${view.big ? '<p class="cm-look-h">Если экран различает касания, два пальца двигают доску, а ладонь стирает.</p>' : ''}`;
   }
   function setView(v) {
     view = { ...view, ...v };
@@ -563,6 +563,7 @@
           ${btn('data-c="redo"', 'redo', 'Вернуть (Ctrl+Y)')}
           ${btn('data-c="clear"', 'trash', 'Стереть все записи у этой задачи')}
         </div>
+        <div class="cm-p cm-scr">${btn('data-c="up"', 'up', 'Листать вверх (PageUp)')}${btn('data-c="down"', 'down', 'Листать вниз (PageDown)')}</div>
       </div>
       <div class="cm-p cm-opt">
         <div class="cm-o-sh">${Object.entries(SHAPES).map(([k, v]) => btn(`data-shape="${k}"`, k, v)).join('')}</div>
@@ -572,7 +573,6 @@
       <div class="cm-p cm-pages">
         <span class="cm-parts"><button class="cm-b cm-t" type="button" data-part="theory" title="Конспект урока">Теория</button><button class="cm-b cm-t" type="button" data-part="tasks" title="Задачи занятия">Задачи</button></span>
         ${btn('data-c="prev"', 'prev', 'Предыдущая задача (←)')}<button class="cm-b cm-t cm-cnt" type="button" data-c="toc" title="Занятия и уроки этой доски"></button>${btn('data-c="next"', 'next', 'Следующая задача (→)')}
-        <span class="cm-scr">${btn('data-c="up"', 'up', 'Листать вверх (PageUp)')}${btn('data-c="down"', 'down', 'Листать вниз (PageDown)')}</span>
         <button class="cm-b cm-t cm-mk-grp" type="button" data-c="marks" title="Итоги учеников по этой задаче" hidden></button><span class="cm-marks" hidden><button class="cm-b cm-t cm-mk-self" type="button" data-mark="self" title="Решил сам (1 в статистике)">✓ Сам</button><button class="cm-b cm-t cm-mk-help" type="button" data-mark="help" title="Решил с подсказкой (½ в статистике)">С подсказкой</button><button class="cm-b cm-t cm-mk-no" type="button" data-mark="no" title="Не решил">✗ Не решил</button></span>
         <button class="cm-b cm-t" type="button" data-c="blank" title="Чистый лист под этой задачей (N)">+ Лист</button>
         <button class="cm-b cm-t" type="button" data-c="rmitem" title="Убрать с этой доски" hidden></button>
