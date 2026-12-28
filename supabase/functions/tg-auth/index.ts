@@ -30,6 +30,7 @@
 //     "p2_photo_del", task_id, name — убрать фото. p2_grade принимает и marks — пометки учителя пером {имя фото: [[цвет,
 //     толщина, [x, y, …]], …]}, координаты 0…10000 от ширины и высоты фото. В progress у p2 шестой элемент — фото
 //     [[имя, ссылка]], седьмой — пометки; в teacher — седьмой и восьмой (ссылки живут сутки).
+//     Хранилище почти полно (больше 850 МБ, миграция 017) — новое фото удаляет старые до 700 МБ, сначала проверенные.
 //   action "student_set" (учитель), tg_id, last_name, first_name, grade — исправить имя, фамилию и класс ученика.
 //   action "hw_create" принимает и tg_ids — ученики, которым ДЗ задано сразу (без ссылки), в ответе assigned — сколько;
 //     им бот присылает сообщение с кнопкой «Открыть ДЗ» (t.me/<бот>?startapp=hw_<код>), notified — скольким дошло
@@ -292,6 +293,36 @@ async function photoPut(db: any, path: string, bytes: Uint8Array): Promise<boole
   }
   return !error;
 }
+// Автоочистка (миграция 017): фото в хранилище больше 850 МБ (бесплатно 1 ГБ) — удаляем старые до 700 МБ,
+// сначала у проверенных задач. Имена убираем и из part2 (вместе с пометками), балл учителя остаётся.
+// Без миграции 017 ничего не делаем. keep — только что загруженное фото, его не трогаем.
+const TRIM_MAX = 850 * 1024 * 1024, TRIM_TO = 700 * 1024 * 1024;
+export async function photoTrim(db: any, keep: string): Promise<number> {
+  const { data, error } = await db.rpc('part2_photo_trim', { p_max: TRIM_MAX, p_target: TRIM_TO });
+  if (error || !Array.isArray(data) || !data.length) return 0;
+  const paths = data.map((r: any) => typeof r === 'string' ? r : r.part2_photo_trim).filter((p: unknown) => typeof p === 'string' && p !== keep);
+  const byRow = new Map<string, Set<string>>();
+  for (const p of paths) {
+    const [tg, task, name] = p.split('/');
+    if (!name) continue;
+    const k = tg + '/' + task;
+    (byRow.get(k) ?? byRow.set(k, new Set()).get(k)!).add(name);
+  }
+  for (const [k, names] of byRow) {
+    const [tg, task] = k.split('/');
+    const { data: rows } = await db.from('part2').select('task_id, photos, marks').eq('tg_id', Number(tg));
+    for (const r of rows ?? []) {
+      if (r.task_id.replace(/[^\w.-]/g, '_') !== task || !Array.isArray(r.photos)) continue;
+      const photos = r.photos.filter((n: string) => !names.has(n));
+      if (photos.length === r.photos.length) continue;
+      const marks = r.marks && typeof r.marks === 'object' ? Object.fromEntries(Object.entries(r.marks).filter(([n]) => !names.has(n))) : null;
+      await db.from('part2').update({ photos: photos.length ? photos : null, marks: marks && Object.keys(marks).length ? marks : null })
+        .eq('tg_id', Number(tg)).eq('task_id', r.task_id);
+    }
+  }
+  for (let i = 0; i < paths.length; i += 100) await db.storage.from(PHOTO_BUCKET).remove(paths.slice(i, i + 100));
+  return paths.length;
+}
 async function photoUrls(db: any, paths: string[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (let i = 0; i < paths.length; i += 500) {
@@ -476,6 +507,7 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
       ? await db.from('part2').update({ photos, teacher_score: null, checked_at: null, updated_at: now }).eq('tg_id', user.id).eq('task_id', task_id)
       : await db.from('part2').insert({ tg_id: user.id, task_id, answer: '—', max_score: max, photos, updated_at: now });
     if (error) { await db.storage.from(PHOTO_BUCKET).remove([photoPath(user.id, task_id, name)]); return [500, { ok: false, error: 'db' }]; }
+    await photoTrim(db, photoPath(user.id, task_id, name));
     const urls = await photoUrls(db, photoPaths(user.id, task_id, photos));
     return [200, { ok: true, photos: photoList(user.id, task_id, photos, urls) }];
   }
