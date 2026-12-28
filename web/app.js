@@ -365,7 +365,7 @@
     const box = el.querySelector('.p2ph');
     if (!box) return;
     // сдавать фото можно, когда сервер хранит 2 часть (в Телеграме после входа)
-    box.hidden = !(window.tgApi && window.tgP2);
+    box.hidden = !(window.tgApi && window.tgP2 && window.p2Photo);
     if (box.hidden) return;
     const r = p2Of(t), ph = (r && r.ph) || [];
     box.querySelector('.p2-ths').innerHTML = window.p2Photo.thumbs(ph, r && r.mk, true);

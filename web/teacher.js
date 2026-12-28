@@ -318,7 +318,7 @@
       <div class="q-head">${n ? `<span class="chip num">№ ${n} из ${place.ids.length}</span>` : ''}${task ? `<span class="chip kim">КИМ ${task.kim}</span>` : ''}<span class="cnt">сдано ${shortDate(ts)}</span></div>
       ${cond ? `<div class="cond">${cond.html}</div>${cond.rest.length ? `<div class="figs">${cond.rest.map(src => `<img src="${src}" alt="Рисунок к задаче">`).join('')}</div>` : ''}` : `<p class="muted small">Задачи ${esc(t)} больше нет в банке.</p>`}
       <div class="q-ans"><b>Ответ ученика</b>${esc(a.replace(/\s*\(пробник\)\s*$/, '')) || '—'}</div>
-      ${e[6] && e[6].length ? `<div class="q-ph"><span class="p2-ths">${window.p2Photo.thumbs(e[6], e[7])}</span>
+      ${e[6] && e[6].length && window.p2Photo ? `<div class="q-ph"><span class="p2-ths">${window.p2Photo.thumbs(e[6], e[7])}</span>
         <button class="btn hint" type="button" data-act="p2ph">✏ Проверить фото (${e[6].length})</button></div>` : ''}
       ${task && R.hasSol(task) ? `<details class="q-sol" data-key="${esc(key)}" data-task="${esc(t)}"${shownSol.has(key) ? ' open' : ''}><summary>Решение</summary><div class="cond">${task.solution ? R.solutionHtml(task) : ''}</div></details>` : ''}
       <div class="q-row"><span class="cnt">Сам поставил: ${has(self) ? `<b>${self} из ${max}</b>` : 'не поставил'}. Ваш балл:</span>${Array.from({ length: max + 1 }, (_, g) =>
