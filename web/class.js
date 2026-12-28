@@ -18,7 +18,8 @@
   // вид доски (в этом браузере, cmView): фон — точки, клетка или без фона; тема — светлая или тёмная.
   // В тёмной теме карточки показываются в обратных цветах, а тёмные чернила — светлыми; записи и PDF не меняются.
   const BGS = { dots: 'Точки', grid: 'Клетка', none: 'Без фона' };
-  let view = (() => { try { return { bg: 'dots', dark: false, ...JSON.parse(localStorage.getItem('cmView')) }; } catch (e) { return { bg: 'dots', dark: false }; } })();
+  // big — крупные кнопки и ластик ладонью (смарт-доска); null — ещё не выбирали, включится от первого касания большого экрана
+  let view = (() => { try { return { bg: 'dots', dark: false, big: null, ...JSON.parse(localStorage.getItem('cmView')) }; } catch (e) { return { bg: 'dots', dark: false, big: null }; } })();
   const inkOn = c => view.dark && c === COLORS[0] ? '#E8EAF2' : c;
   const THICK = { pen: [1, 24, 4], hl: [6, 60, 24], shape: [1, 24, 4] };   // толщина линии: от, до, сначала; у каждого инструмента своя
   const ZMIN = 0.15, ZMAX = 5;
@@ -46,6 +47,8 @@
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
     prev: '<path d="M14 6l-6 6 6 6"/>',
     next: '<path d="M10 6l6 6-6 6"/>',
+    up: '<path d="M6 14l6-6 6 6"/>',
+    down: '<path d="M6 10l6 6 6-6"/>',
     full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
     minus: '<path d="M6 12h12"/>',
     plus: '<path d="M6 12h12M12 6v12"/>',
@@ -397,17 +400,20 @@
     if (box.hidden) return;
     const b = (attr, t, on) => `<button class="cm-b cm-t" type="button" ${attr} aria-pressed="${on}">${t}</button>`;
     box.innerHTML = `<p>Фон</p><div class="cm-share-b">${Object.entries(BGS).map(([k, t]) => b(`data-bg="${k}"`, t, view.bg === k)).join('')}</div>
-      <p class="cm-look-h">Тема</p><div class="cm-share-b">${b('data-dark="0"', 'Светлая', !view.dark)}${b('data-dark="1"', 'Тёмная', view.dark)}</div>`;
+      <p class="cm-look-h">Тема</p><div class="cm-share-b">${b('data-dark="0"', 'Светлая', !view.dark)}${b('data-dark="1"', 'Тёмная', view.dark)}</div>
+      <p class="cm-look-h">Экран</p><div class="cm-share-b">${b('data-big="0"', 'Обычный', !view.big)}${b('data-big="1"', 'Смарт-доска', !!view.big)}</div>
+      ${view.big ? '<p class="cm-look-h">Ладонь стирает, два пальца двигают доску.</p>' : ''}`;
   }
   function setView(v) {
     view = { ...view, ...v };
     try { localStorage.setItem('cmView', JSON.stringify(view)); } catch (e) { /* до закрытия страницы */ }
     showView();
     lookBox();
-    apply();
+    resize();
   }
   function showView() {
     root.classList.toggle('cm-dark', view.dark);
+    root.classList.toggle('cm-big', !!view.big);
     root.dataset.bg = view.bg;
     curKind = '';
   }
@@ -566,6 +572,7 @@
       <div class="cm-p cm-pages">
         <span class="cm-parts"><button class="cm-b cm-t" type="button" data-part="theory" title="Конспект урока">Теория</button><button class="cm-b cm-t" type="button" data-part="tasks" title="Задачи занятия">Задачи</button></span>
         ${btn('data-c="prev"', 'prev', 'Предыдущая задача (←)')}<button class="cm-b cm-t cm-cnt" type="button" data-c="toc" title="Занятия и уроки этой доски"></button>${btn('data-c="next"', 'next', 'Следующая задача (→)')}
+        <span class="cm-scr">${btn('data-c="up"', 'up', 'Листать вверх (PageUp)')}${btn('data-c="down"', 'down', 'Листать вниз (PageDown)')}</span>
         <button class="cm-b cm-t cm-mk-grp" type="button" data-c="marks" title="Итоги учеников по этой задаче" hidden></button><span class="cm-marks" hidden><button class="cm-b cm-t cm-mk-self" type="button" data-mark="self" title="Решил сам (1 в статистике)">✓ Сам</button><button class="cm-b cm-t cm-mk-help" type="button" data-mark="help" title="Решил с подсказкой (½ в статистике)">С подсказкой</button><button class="cm-b cm-t cm-mk-no" type="button" data-mark="no" title="Не решил">✗ Не решил</button></span>
         <button class="cm-b cm-t" type="button" data-c="blank" title="Чистый лист под этой задачей (N)">+ Лист</button>
         <button class="cm-b cm-t" type="button" data-c="rmitem" title="Убрать с этой доски" hidden></button>
@@ -577,6 +584,8 @@
       <div class="cm-cur" hidden></div>`;
     document.body.appendChild(root);
     showView();
+    // вертикальный ползунок через writing-mode понимает Chrome с версии 119, на смарт-досках бывает старше
+    if ((/Chrome\/(\d+)/.exec(navigator.userAgent) || [])[1] < 119) root.classList.add('cm-old');
     const q = s => root.querySelector(s);
     board = q('.cm-board'); col = q('.cm-stack'); cv = q('.cm-cv'); live = q('.cm-live'); cursor = q('.cm-cur');
     ctx = cv.getContext('2d'); lctx = live.getContext('2d');
@@ -734,7 +743,7 @@
     if (!r.width || !r.height) return;
     vw = r.width; vh = r.height;
     const phone = window.innerWidth <= 700;
-    LEFT = phone ? 62 : 132; TOPBAR = phone ? 118 : 72;
+    LEFT = phone ? 62 : view.big ? 164 : 132; TOPBAR = phone ? 118 : view.big ? 88 : 72;
     [cv, live].forEach(c => { c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); });
     if (fitted) {   // ширина окна сменилась (открыли решение) — подгоняем масштаб, верхняя строка остаётся на месте
       const top = (TOPBAR - V.y) / V.z, z = fitZ();
@@ -967,7 +976,33 @@
 
   // ---- нажатия ----
   let drag = null, space = false;
-  const touches = new Map();
+  // Касания. На смарт-доске пишут пальцем или стилусом, который браузер видит как палец, и при этом задевают экран ладонью
+  // или рукавом. Поэтому второе касание двигает доску, только если легло почти сразу за первым; посреди линии оно
+  // не считается. Рядом с пером (pen) касания не считаются совсем: это ладонь пишущего.
+  const touches = new Map();   // касания, которые участвуют: не больше двух
+  const PEN_QUIET = 600, PINCH_MS = 250, PINCH_PX = 24;
+  let penAt = -1e9, tipSeen = false;
+  // широкое касание — ладонь или кулак. Некоторые экраны сообщают всегда один и тот же размер, поэтому верим ему,
+  // только если уже видели касание вдвое меньше
+  function palm(e) {
+    if (e.pointerType !== 'touch' || !view.big) return 0;
+    const size = Math.max(e.width || 0, e.height || 0), min = Math.max(60, window.innerWidth * 0.03);
+    if (size > 1 && size < min / 2) tipSeen = true;
+    return tipSeen && size >= min ? size : 0;
+  }
+  // ползунок, кнопка или точка анимации под касанием: у касания нет наведения, и passThrough не успевает убрать холст
+  function animAt(e) {
+    live.classList.add('pass');
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    live.classList.remove('pass');
+    if (!el || !col.contains(el) || !el.closest('.lanim')) return null;
+    return el.closest('input[type=range], button') || (tool === 'sel' ? el : null);
+  }
+  function slide(el, e) {
+    const r = el.getBoundingClientRect(), min = +el.min || 0, max = el.max === '' ? 100 : +el.max;
+    el.value = min + (max - min) * Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   const scr = e => { const r = board.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const world = e => { const [x, y] = scr(e); return [(x - V.x) / V.z, (y - V.y) / V.z]; };
   const r1 = v => Math.round(v * 10) / 10;
@@ -986,16 +1021,42 @@
   function down(e) {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // ползунок анимации не держит клавиши
-    if (e.pointerType === 'touch') {
+    const touch = e.pointerType === 'touch', now = performance.now();
+    if (e.pointerType === 'pen') {
+      penAt = now;
+      if (drag && drag.touch) { cancelDrag(); paint(); paintLive(); }   // ладонь легла раньше пера
+      touches.clear();
+    }
+    if (touch) {
+      if (drag && !drag.touch || now - penAt < PEN_QUIET) return;
+      if (e.isPrimary && touches.size) { touches.clear(); if (drag) up({ pointerId: drag.id }); drag = null; }   // отпускание прошлого касания потерялось
+      if (view.big === null && window.innerWidth >= 1600) { setView({ big: true }); flash('Включены крупные кнопки для смарт-доски. Отключить можно в «Вид».'); }
+      if (touches.size >= 2) return;
+      // палец уже пишет, а не ложится вместе со вторым
+      if (drag && !drag.pan && !drag.pinch && (now - drag.t > PINCH_MS || drag.far > PINCH_PX)) return;
       touches.set(e.pointerId, scr(e));
-      if (touches.size === 2) { cancelDrag(); loose(); drag = { pinch: true }; paint(); return; }
+      if (touches.size === 2) {
+        const a = [...touches.values()];
+        cancelDrag(); loose();
+        drag = { pinch: true, touch: true, len: Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) || 1, dx: 0, dy: 0 };
+        paint(); paintLive();
+        return;
+      }
     }
     if (drag) return;
+    const el = animAt(e);
+    if (el && el.matches('input')) { drag = { id: e.pointerId, slide: el, touch }; slide(el, e); return; }
+    if (el && el.matches('button')) { drag = { id: e.pointerId, press: el, touch }; return; }
+    if (el) { touches.delete(e.pointerId); el.dispatchEvent(new PointerEvent('pointerdown', e)); return; }   // точка сама захватит касание
+    startDrag(e);
+    if (drag) Object.assign(drag, { touch, t: now, far: 0, at: scr(e) });
+  }
+  function startDrag(e) {
     try { live.setPointerCapture(e.pointerId); } catch (err) { /* указатель уже отпущен */ }
     const id = e.pointerId, p = world(e), i = blockAt(p[0], p[1]), b = blocks[i];
     if (tool === 'hand' || space || e.button === 1 || e.button === 2) loose(), drag = { id, pan: scr(e), v: { ...V } };
     // ластик: кнопка или обратный конец пера (buttons & 32)
-    else if (tool === 'er' || e.button === 5 || (e.buttons & 32)) { drag = { id, erase: p, before: snapshot() }; eraseTo(p); }
+    else if (tool === 'er' || e.button === 5 || (e.buttons & 32) || palm(e)) { drag = { id, erase: p, before: snapshot(), r: palm(e) / 2 }; eraseTo(p); }
     else if (tool === 'sel') {
       let hit = null;
       blocks.forEach(q => { const w = [p[0] - q.x, p[1] - q.y]; inkOf(q).forEach(st => { if (canEdit(st) && hits(st, w, w, 6 / V.z)) hit = st; }); });
@@ -1013,22 +1074,33 @@
     ui();
   }
   function move(e) {
+    if (e.pointerType === 'pen') penAt = performance.now();
     if (touches.has(e.pointerId)) {
       const was = [...touches.values()];
       touches.set(e.pointerId, scr(e));
       if (drag && drag.pinch && touches.size === 2) {
         const now = [...touches.values()], mid = a => [(a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2], len = a => Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) || 1;
         const a = mid(was), b = mid(now);
+        // пока пальцы не развели заметно, доска только листается, а при ширине по экрану — строго вверх и вниз
+        drag.dx += b[0] - a[0]; drag.dy += b[1] - a[1];
+        const k = len(now) / drag.len;
+        if (!drag.zoom && (k > 1.15 || k < 0.87)) { drag.zoom = true; drag.len = len(now); return; }
+        if (!drag.zoom && fitted && (Math.abs(drag.dx) < 60 || Math.abs(drag.dx) < Math.abs(drag.dy))) { scroll(0, a[1] - b[1]); return; }
         V.x += b[0] - a[0]; V.y += b[1] - a[1];
-        zoomAt(b[0], b[1], len(now) / len(was));
+        zoomAt(b[0], b[1], drag.zoom ? len(now) / len(was) : 1);
         return;
       }
     }
     if (!drag || e.pointerId !== drag.id) return;
     e.preventDefault();
-    const p = world(e);
+    if (drag.slide) { slide(drag.slide, e); return; }
+    if (drag.press) return;
+    const p = world(e), s0 = scr(e);
+    drag.far = Math.max(drag.far, Math.hypot(s0[0] - drag.at[0], s0[1] - drag.at[1]));
+    // ладонь ложится не сразу: касание начинается узким, а потом расширяется
+    if (drag.st && palm(e) && performance.now() - drag.t < 400) { drag = { ...drag, st: null, erase: p, before: snapshot(), r: 0 }; paintLive(); }
     if (drag.pan) { const s = scr(e); V = { x: drag.v.x + s[0] - drag.pan[0], y: drag.v.y + s[1] - drag.pan[1], z: V.z }; fitted = false; follow(); apply(); return; }
-    if (drag.erase) { eraseTo(p); return; }
+    if (drag.erase) { drag.r = Math.max(drag.r || 0, palm(e) / 2); eraseTo(p); return; }
     if (drag.move) { drag.dx = p[0] - drag.move[0]; drag.dy = p[1] - drag.move[1]; paint(); return; }
     if (drag.frame) { const f = drag.from; drag.frame = [Math.min(f[0], p[0]), Math.min(f[1], p[1]), Math.max(f[0], p[0]), Math.max(f[1], p[1])]; paint(); return; }
     if (SHAPES[drag.st.m]) {
@@ -1054,6 +1126,8 @@
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
     drag = null;
+    if (d.press) { if (e.type === 'pointerup') d.press.click(); return; }
+    if (d.slide) { d.slide.dispatchEvent(new Event('change', { bubbles: true })); return; }
     if (d.st) {
       if (!SHAPES[d.st.m]) d.st.p = thin(d.st.p);
       const p = d.st.p;
@@ -1103,7 +1177,7 @@
     const from = drag.erase;
     drag.erase = p;
     blocks.forEach(b => {
-      const list = inkOf(b), left = list.filter(st => !canEdit(st) || !hits(st, [from[0] - b.x, from[1] - b.y], [p[0] - b.x, p[1] - b.y], 8 / V.z));
+      const list = inkOf(b), left = list.filter(st => !canEdit(st) || !hits(st, [from[0] - b.x, from[1] - b.y], [p[0] - b.x, p[1] - b.y], Math.max(8, drag.r || 0) / V.z));
       if (left.length === list.length) return;
       store.ink[b.key] = left;
       drag.erased = true;
@@ -1534,9 +1608,10 @@
     else if (d.grp) pickGroup(d.grp);
     else if (d.bg) setView({ bg: d.bg });
     else if (d.dark) setView({ dark: d.dark === '1' });
+    else if (d.big) setView({ big: d.big === '1' });
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), up: () => scroll(0, -vh * 0.6), down: () => scroll(0, vh * 0.6), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
       clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: inkOf(S()).filter(st => !canEdit(st)) }); } },
     }[d.c] || (() => {}))();
   }
