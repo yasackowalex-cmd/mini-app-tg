@@ -110,6 +110,12 @@ select { font: inherit; font-size: 15px; padding: 7px 8px; border: 1px solid var
 .kc.stale { background: color-mix(in srgb, #FF6B35 11%, var(--card)); border-color: var(--orange); }
 .kc .stars { position: absolute; top: 1px; right: 3px; font-size: 11px; font-style: normal; color: var(--orange); letter-spacing: -1px; }
 .kc.done .stars { color: #FFD9C7; }
+.kc.goal { outline: 2px dashed var(--orange); outline-offset: 1px; }
+.progress .goal { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 14px; }
+.goal-sel { white-space: nowrap; font-weight: 600; }
+.goal-sel select { font: inherit; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+.goal a { color: var(--blue); font-weight: 600; }
+.goal-ok { color: var(--okc); font-weight: 600; }
 .legend { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .legend .kc { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin-left: 6px; }
 .legend .kc:first-child { margin-left: 0; }
