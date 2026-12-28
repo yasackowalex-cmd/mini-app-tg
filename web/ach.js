@@ -14,10 +14,12 @@
   // ---- значения для достижений ----
   // день по местному времени
   const dayOf = ts => { const d = new Date(ts * 1000); return Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); };
-  // Серия: дни подряд, когда решена хотя бы одна задача верно. Один пропущенный день серию не обрывает,
+  const drillDays = () => (window.drill ? window.drill.days() : []);
+  // Серия: дни подряд, когда решена хотя бы одна задача верно или пройдена разминка. Один пропущенный день серию не обрывает,
   // если прошлый такой пропуск был не меньше 7 дней назад. Возвращает лучшую серию и текущую (0, если оборвалась).
   function streaks(log) {
-    const ds = [...new Set(log.filter(e => e[1]).map(e => dayOf(e[2])))].sort((a, b) => a - b);
+    // день с пройденной разминкой (drill.js) тоже засчитывается
+    const ds = [...new Set(log.filter(e => e[1]).map(e => dayOf(e[2])).concat(drillDays()))].sort((a, b) => a - b);
     let best = 0, cur = 0, prev = null, skip = -1e9;
     for (const d of ds) {
       if (prev !== null && d - prev === 1) cur++;
@@ -52,7 +54,7 @@
     const oge = c.exam === 'ОГЭ', pre = oge ? 'oge-' : '';
     const list = [
       { key: 'streak', icon: '🔥', name: 'Серия', tiers: [3, 7, 14, 30], val: c.streak.best, unit: n => days(n),
-        desc: n => `Решать задачи ${days(n)} подряд. Один пропущенный день в неделю серию не обрывает.` },
+        desc: n => `Решать задачи или проходить разминку ${days(n)} подряд. Один пропущенный день в неделю серию не обрывает.` },
       { key: 'solved', icon: '📚', name: 'Решатель', tiers: [10, 50, 100, 250, 500, 1000], val: c.solved,
         desc: n => `Решить верно ${tasksN(n)} (разных).` },
       { key: pre + 'kim', icon: '🎯', name: 'Номера КИМ', tiers: oge ? [4, 8, 12, 16] : [5, 10, 15, 20], val: c.kimDone,
@@ -135,6 +137,7 @@
       if (T.isPart2(byId[t])) p2.add(t);
     }
     // задачи дня этой недели (дни московские; для недели берём те же номера дней)
+    drillDays().forEach(d => { if (d >= mon && d < mon + 7) daysOk.add(d); });
     let daily = 0;
     for (let d = mon; d < mon + 7; d++) if (dailySolved(x, d)) daily++;
     const val = { solve: solved.size, days: daysOk.size, fix: fixed.size, p2: p2.size, daily, first };
@@ -279,8 +282,8 @@
       return `<span class="sd ${cls}"><i>${s.days.has(d) ? '✓' : ''}</i>${n}</span>`;
     }).join('');
     const text = s.today ? 'Сегодня засчитано. Так держать!'
-      : s.cur ? 'Решите сегодня задачу, чтобы серия не прервалась.' : 'Решите сегодня задачу, чтобы начать серию.';
-    el.innerHTML = `<div class="st-n${s.today ? ' on' : ''}" title="Серия: дни подряд с решённой задачей"><span>🔥</span><b>${s.cur}</b></div>
+      : s.cur ? 'Решите сегодня задачу или пройдите разминку, чтобы серия не прервалась.' : 'Решите сегодня задачу или пройдите разминку, чтобы начать серию.';
+    el.innerHTML = `<div class="st-n${s.today ? ' on' : ''}" title="Серия: дни подряд с решённой задачей или разминкой"><span>🔥</span><b>${s.cur}</b></div>
       <div class="st-b"><div class="st-t"><b>${s.cur ? `Серия: ${days(s.cur)}` : 'Серия дней'}</b> <span class="muted">${text}</span></div><div class="st-w">${dots}</div></div>`;
   }
 
@@ -289,7 +292,7 @@
     const x = window.achCtx && window.achCtx();
     if (!x) return '';
     const s = streaks(x.log), mon = s.todayN - ((new Date().getDay() + 6) % 7);
-    return `<button type="button" class="mini-st${s.today ? ' on' : ''}" title="Серия: дни подряд с решённой задачей. Открыть «Прогресс»"><span class="ms-f">🔥</span><b>${days(s.cur)}</b>
+    return `<button type="button" class="mini-st${s.today ? ' on' : ''}" title="Серия: дни подряд с решённой задачей или разминкой. Открыть «Прогресс»"><span class="ms-f">🔥</span><b>${days(s.cur)}</b>
       <span class="ms-w">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((n, i) => `<i class="${s.days.has(mon + i) ? 'y' : mon + i === s.todayN ? 'now' : ''}">${n}</i>`).join('')}</span></button>`;
   }
 
@@ -366,7 +369,7 @@
     }
   });
   document.addEventListener('toggle', e => { if (e.target.id === 'ach' && e.target.open) loadRating(); }, true);
-  ['tg-progress', 'tg-attempt', 'lessons-ready', 'bank-ready'].forEach(ev => document.addEventListener(ev, () => { if (window.tgLog) render(); }));
+  ['tg-progress', 'tg-attempt', 'lessons-ready', 'bank-ready', 'drill-done'].forEach(ev => document.addEventListener(ev, () => { if (window.tgLog) render(); }));
   if (window.lessonsLoad) window.lessonsLoad.then(() => { if (window.tgLog) render(); });
   // для skin.js: сколько ступеней получено всего (за каждую — кейс)
   function earnedCount() {

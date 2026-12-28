@@ -703,6 +703,9 @@
     todayHw = freshHws(log).slice(0, HW_LINES);
     const hwLine = todayHw.map((h, i) => `<p class="tdhw"><span>${window.taskRender.examBadge(EXAM)} ДЗ «${esc(h.title)}»: осталось ${h.left.length} из ${h.total}</span>${h.L
       ? `<a class="btn" href="#lesson=${esc(h.L.id || h.L.topic)}">Открыть урок</a>` : `<button class="btn" type="button" data-today="hw" data-i="${i}">Открыть ДЗ</button>`}</p>`).join('');
+    // разминка по формулам и единицам (drill.js): одна строка, после неё отметка
+    const dr = window.drill, drillLine = dr ? `<p class="tdhw tddr"><span>⚡ Разминка: формулы и единицы${dr.doneToday() ? ' <b class="okc">✓</b>' : ''}</span>
+      <button class="btn" type="button" data-drill-open>${dr.doneToday() ? 'Ещё' : 'Начать'}</button></p>` : '';
     if (!n && !hwLine) { box.hidden = true; return; }
     box.hidden = false;
     const all = n && done >= n;
@@ -713,7 +716,7 @@
     box.innerHTML = `${window.achView ? window.achView.miniStreak() : ''}<h3 class="ph">План на сегодня</h3>${n ? `
       <div class="tdp"><span class="cnt">${all ? '<b class="okc">План на сегодня выполнен ✓</b>' : `Сделано <b>${done}</b> из ${n}`}</span>
         ${all ? '<button class="btn" type="button" data-today="more">Ещё 5 задач</button>' : '<button class="btn solid" type="button" data-today="plan">Решать</button>'}</div>
-      ${bar(done, n)}${daily && daily.ok && plan.ids.includes(daily.id) ? `<p class="tdd">⭐ <b class="okc">Задача дня решена ✓</b> ${daily.stat}</p>` : ''}` : ''}${hwLine}`;
+      ${bar(done, n)}${daily && daily.ok && plan.ids.includes(daily.id) ? `<p class="tdd">⭐ <b class="okc">Задача дня решена ✓</b> ${daily.stat}</p>` : ''}` : ''}${hwLine}${drillLine}`;
   }
   $('today').addEventListener('click', e => {
     if (e.target.closest('.mini-st')) { setTab('progress'); return; }
@@ -724,7 +727,7 @@
     const h = b.dataset.today === 'hw' && todayHw[+b.dataset.i];
     if (h) window.bankView.show(h.title, h.ids);
   });
-  ['tg-hw', 'tg-attempt', 'lessons-ready', 'daily-stat'].forEach(ev => document.addEventListener(ev, () => renderToday()));
+  ['tg-hw', 'tg-attempt', 'lessons-ready', 'daily-stat', 'drill-done'].forEach(ev => document.addEventListener(ev, () => renderToday()));
 
   function onProgress() {
     // прогресс пришёл, когда список уже показан: переставить решённые в конец, если ученик ещё ничего не начал решать
