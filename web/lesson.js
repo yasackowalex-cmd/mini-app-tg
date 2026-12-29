@@ -312,7 +312,7 @@
       const keep = f => { const now = getBoards(), x = now.find(y => y.id === id); if (x) { f(x); setBoards(now); } };
       const who = whoOf(id, keep);   // итоги задач — и на доске ученика, и на доске группы
       window.classMode.open({
-        id, title: b.title, exam: boardExam(b.ids), board: true, back: boardBack, share: shareOf(id), items, ids: b.ids, at, who,
+        id, title: b.title, exam: boardExam(b.ids), board: true, named: !!b.who, back: boardBack, share: shareOf(id), items, ids: b.ids, at, who,
         rename: title => keep(x => { x.title = title; }), setIds: ids => keep(x => { x.ids = ids; }),
       });
       if (who) who.resend();

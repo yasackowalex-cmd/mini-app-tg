@@ -3,8 +3,13 @@
 // сразу, браузеры ещё и пересылают её друг другу через Supabase Realtime (канал board:<код>). Не соединилось — раз в 2 с
 // спрашиваем сервер, доска работает и так.
 // Изменение — {i: код линии, k: блок столбца, d: линия {m, c, w, p} или null (стёрта), b: автор ('t' — учитель, 's…' — ученик)}.
+// Окно учителя ({k, x0, y, x1, y1, z, h, c}, см. class.js) — тоже напрямую, а для тех, у кого прямой связи нет, ещё и на сервере:
+// под кодом AT, в виде «линии» из чисел, потому что сервер хранит только линии. На доску она не попадает.
 (function () {
   'use strict';
+  const AT = 'teacherwindow';
+  const packAt = a => ({ i: AT, k: a.k, d: { m: 'pen', c: '#ffffff', w: 0.01, p: [a.x0, a.y, a.z, a.x1, a.y1, a.c, a.h, 0, 0] } });
+  const unpackAt = (k, d) => { const p = (d && d.p) || []; return { k, x0: p[0], y: p[1], z: p[2], x1: p[3], y1: p[4], c: p[5], h: p[6] }; };
   const HOST = 'jbvcqegszgggvlbyccwk.supabase.co';
   const API = `https://${HOST}/functions/v1/clever-responder`;
   const post = (body, keepalive) => fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: !!keepalive })
@@ -17,14 +22,15 @@
   const close = (key, id) => post({ board: id, key, close: true });
 
   // o: {id, key — ключ учителя или null, by — код ученика, meta — у учителя: из чего собрана доска;
-  //     onOps(изменения), onMeta(meta), onAt(место учителя), onCur(код участника, {k, x, y} или null — курсор убран), onPeers(сколько учеников), onState(есть ли связь), onGone()}
+  //     onOps(изменения), onMeta(meta), onAt(окно учителя), getAt() — у учителя: его окно сейчас, onCur(код участника, {k, x, y} или null — курсор убран, имя), onPeers(сколько учеников),
+  //     name() — у ученика: как он подписан ('' — не знаем), onHi(имя) — у учителя: ученик на связи, onAsk() — у ученика: учителю нужно имя, onState(есть ли связь), onGone()}
   function connect(o) {
     const me = o.key ? 't' : o.by, topic = 'realtime:board:' + o.id;
     let since = 0, first = true, meta = o.meta || null, rt = [], over = false;
     let pending = new Map();                      // код линии → ещё не записанное изменение
     let timer = 0, busy = false, fails = 0;
     let ws = null, joined = false, ref = 0, keyNo = 0, wsFails = 0, beat = 0, wsTimer = 0;
-    let at = null, atSent = '', atTimer = 0;
+    let atSent = '', atTimer = 0, atSaved = '', saveTimer = 0, atHeard = false;   // atSent — отправлено напрямую, atSaved — записано на сервер
     let cur = null, curTimer = 0, curAt = 0, heard = 0;   // heard — когда последний раз был слышен кто-то ещё
     let quiet = false;                            // есть изменения, которые не удалось переслать напрямую
     const peers = new Map();
@@ -46,10 +52,12 @@
       if (over || busy) return;
       busy = true;
       clearTimeout(timer);
-      const ops = batch(), sentMeta = meta;
-      const res = await post({ board: o.id, since, ops: ops.map(({ i, k, d }) => ({ i, k, d })), ...(o.key ? { key: o.key } : { by: o.by }), ...(sentMeta ? { meta: sentMeta } : {}) });
+      const ops = batch(), sentMeta = meta, at = o.key && !first ? o.getAt() : null, atNow = JSON.stringify(at);
+      const win = at && atNow !== atSaved && /^(s:|t:|b:|free$)/.test(at.k) ? [packAt(at)] : [];
+      const res = await post({ board: o.id, since, ops: [...ops, ...win].map(({ i, k, d }) => ({ i, k, d })), ...(o.key ? { key: o.key } : { by: o.by }), ...(sentMeta ? { meta: sentMeta } : {}) });
       busy = false;
       if (over) return;
+      if (win.length && (res.fail === undefined || res.fail === 400)) atSaved = atNow;
       if (res.fail !== undefined) {
         if (res.fail === 404 || res.fail === 403) { stop(); o.onGone(); return; }
         // 400 — в пачке испорченная линия: она не должна держать остальные
@@ -65,8 +73,10 @@
       since = res.seq;
       if (res.rt) rt = res.rt;
       if (!o.key) o.onMeta(res.meta);
-      const rows = res.rows.filter(r => !pending.has(r[0])).map(([i, k, d, b]) => ({ i, k, d, b }));
+      const seen = res.rows.find(r => r[0] === AT);
+      const rows = res.rows.filter(r => r[0] !== AT && !pending.has(r[0])).map(([i, k, d, b]) => ({ i, k, d, b }));
       if (rows.length || first) o.onOps(rows, first);
+      if (seen && !o.key && !(joined && atHeard)) o.onAt(unpackAt(seen[1], seen[2]));
       o.onState(true);
       if (first) { first = false; open(); }
       if (quiet && joined && !pending.size) { quiet = false; cast('poke', {}); }   // пусть возьмут их с сервера
@@ -102,6 +112,7 @@
         ws = null;
         if (!joined) keyNo++;   // не пустили с этим ключом — в следующий раз попробуем другой
         joined = false;
+        atHeard = false;
         wsFails++;
         clearTimeout(wsTimer);
         wsTimer = setTimeout(open, Math.min(60000, 1000 * 2 ** wsFails));
@@ -115,23 +126,25 @@
         const ops = p.ops.filter(op => op && (!pending.has(op.i) || (!o.key && p.from === 't' && pending.delete(op.i))));
         if (ops.length) o.onOps(ops, false);
       } else if (event === 'poke') plan(200);
-      else if (event === 'at' && !o.key && p.at) o.onAt(p.at);
-      else if (event === 'cur') o.onCur(String(p.from), p.cur || null);
+      else if (event === 'at' && !o.key && p.at) { atHeard = true; o.onAt(p.at); }
+      else if (event === 'cur') o.onCur(String(p.from), p.cur || null, nameOf(p.n));
+      else if (event === 'who' && !o.key && p.from === 't') o.onAsk();
       else if (event === 'meta' && !o.key) plan(100);
-      else if (event === 'hi' && o.key) { peers.set(String(p.from), Date.now()); count(); atSent = ''; sendAt(); }
+      else if (event === 'hi' && o.key) { peers.set(String(p.from), Date.now()); count(); o.onHi(nameOf(p.n)); atSent = ''; sendAt(); }
       else if (event === 'bye') { o.onCur(String(p.from), null); if (o.key) { peers.delete(String(p.from)); count(); } }
     }
+    const nameOf = n => (typeof n === 'string' ? n.trim().slice(0, 30) : '');
     let shown = -1;
     function count() {
       for (const [k, t] of peers) if (Date.now() - t > 50000) peers.delete(k);
       if (peers.size !== shown) { shown = peers.size; o.onPeers(shown); }
     }
-    const hello = () => { if (!o.key) cast('hi', {}); };
+    const hello = () => { if (!o.key) cast('hi', { n: o.name() }); };
     beat = setInterval(() => { raw('heartbeat', {}, 'phoenix'); hello(); if (o.key) count(); }, 20000);
     function sendAt() {
       atTimer = 0;
-      const s = JSON.stringify(at);
-      if (!at || !joined || s === atSent) return;
+      const at = o.key && joined ? o.getAt() : null, s = JSON.stringify(at);
+      if (!at || s === atSent) return;
       atSent = s;
       cast('at', { at });
     }
@@ -152,12 +165,16 @@
       if (!busy) plan(joined ? 1200 : 300);
     }
     function setMeta(m) { meta = m; if (!busy) plan(200); setTimeout(() => cast('meta', {}), 1200); }
-    function setAt(a) { at = a; if (!atTimer) atTimer = setTimeout(sendAt, 250); }
+    // окно учителя сдвинулось или на нём что-то написали
+    function setAt() {
+      if (!atTimer) atTimer = setTimeout(sendAt, 250);
+      if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = 0; if (busy) setAt(); else if (JSON.stringify(o.getAt()) !== atSaved) sync(); }, joined ? 3000 : 1000);
+    }
     // курсор: только напрямую и не чаще 5 раз в секунду (сообщения Realtime считаются), а если на доске никого — не шлём
     function setCur(c) {
       cur = c;
       if (curTimer || !joined || Date.now() - heard > 50000) return;
-      curTimer = setTimeout(() => { curTimer = 0; curAt = Date.now(); cast('cur', { cur }); }, Math.max(0, curAt + 200 - Date.now()));
+      curTimer = setTimeout(() => { curTimer = 0; curAt = Date.now(); cast('cur', { cur, ...(o.key ? {} : { n: o.name() }) }); }, Math.max(0, curAt + 200 - Date.now()));
     }
     // закрывают страницу: несохранённое отправляем одним запросом, который браузер доведёт до конца (не больше 60 КБ)
     function leave() {
@@ -170,7 +187,7 @@
     }
     function stop() {
       over = true;
-      clearTimeout(timer); clearTimeout(wsTimer); clearTimeout(atTimer); clearTimeout(curTimer); clearInterval(beat);
+      clearTimeout(timer); clearTimeout(wsTimer); clearTimeout(atTimer); clearTimeout(saveTimer); clearTimeout(curTimer); clearInterval(beat);
       if (ws) ws.close();
     }
     const wake = () => { if (!document.hidden && !busy) plan(0); };
@@ -179,7 +196,8 @@
     window.addEventListener('pagehide', leave);
     sync();
     return {
-      push, setMeta, setAt, setCur,
+      push, setMeta, setAt, setCur, hello,
+      ask: () => cast('who', {}),
       stop() {
         leave();
         stop();

@@ -109,7 +109,7 @@
     Object.keys(store.ink).forEach(k => { if (!store.ink[k].length) delete store.ink[k]; });
     writeStore(L.id, store, leaving === true);
   }
-  function save() { publish(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 500); }
+  function save() { publish(); if (net && net.key) net.conn.setAt(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 500); }
 
   // ---- общая доска ----
   // net — {id, key (у учителя), by, known: код линии → {k, st} (что уже отправлено или получено), sent — отправленный состав доски, conn, follow, at, late}.
@@ -188,7 +188,11 @@
     if (drag) { net.late = true; paint(); } else layout();
   }
   const NONE = [];
-  function settle() { if (net && net.late && !drag) { net.late = false; layout(); } }
+  function settle() {
+    if (!net || drag) return;
+    if (net.late) { net.late = false; layout(); }
+    if (net.wait) { net.wait = false; if (net.follow) goAt(); }
+  }
   // ученик: учитель вставил или убрал чистый лист
   function takeMeta(m) {
     if (!net || !m) return;
@@ -205,10 +209,13 @@
   // ученик идёт за учителем, пока не пролистает сам; кнопка «За учителем» возвращает
   function takeAt(at) {
     if (!net || typeof at.k !== 'string' || !Number.isFinite(at.y)) return;
+    const called = net.at && at.c !== undefined && at.c !== net.at.c;   // учитель нажал «Все ко мне»
     net.at = at;
     clearTimeout(sameTimer);
     sameTimer = setTimeout(sameLook, 4000);
-    if (net.follow && !drag) goAt();
+    if (called && !net.follow) { net.follow = true; ui(); }
+    if (net.follow && drag) net.wait = true;
+    else if (net.follow) goAt();
   }
   // карточка у ученика другой высоты, чем у учителя (браузер сам увеличил шрифт) — записи не совпадут с текстом, говорим об этом
   let sameTimer = 0;
@@ -223,19 +230,51 @@
   function goAt() {
     const b = net.at && blocks.find(x => x.key === net.at.k);
     if (!b) return;
-    aimX(b);
-    V.y = TOPBAR - (b.y + net.at.y) * V.z;
-    setCur(blocks.indexOf(b));   // тот же блок, что у учителя
+    const a = net.at;
+    if (a.x1 > a.x0 && a.y1 > a.y) {
+      // всё окно учителя — в окно ученика; у высокого окна допускаем, что низ не поместится, иначе текст стал бы мелким
+      const zw = (vw - LEFT - (vw < 700 ? 8 : 24)) / (a.x1 - a.x0), zh = (vh - TOPBAR) / (a.y1 - a.y);
+      const z = Math.max(ZMIN, Math.min(ZMAX, zw, Math.max(zh, zw * 0.6), Math.max(1.1, a.z || 0)));
+      V = { x: LEFT - (b.x + a.x0) * z, y: 0, z };
+      fitted = a.x0 === 0 && a.x1 === W && Math.abs(z - fitZ()) < 0.001;
+    } else aimX(b);
+    V.y = TOPBAR - (b.y + a.y) * V.z;
+    setCur(blocks.indexOf(blocks.find(x => x.key === a.s) || b));   // тот же блок, что у учителя
     apply();
   }
+  // окно учителя для учеников: {k: блок, s: текущий блок (бывает и заголовком), x0, y, x1, y1 — видимая часть доски в координатах блока, z — масштаб, h — высота карточки, c — номер вызова «Все ко мне»}.
+  // Пустое место по бокам от карточек и записей не считаем: на телефоне из-за него всё было бы мельче.
+  function teacherAt() {
+    if (!net || !net.key || !blocks.length) return null;
+    const b = blocks.slice(cur).find(q => !q.head) || S();   // заголовки занятий сервер блоками не считает
+    const w = { x0: (LEFT - V.x) / V.z, y0: (TOPBAR - V.y) / V.z, x1: (vw - V.x) / V.z, y1: (vh - V.y) / V.z };
+    let a = Infinity, z = -Infinity;
+    const add = (l, t, r, d) => { if (l < w.x1 && r > w.x0 && t < w.y1 && d > w.y0) { a = Math.min(a, l); z = Math.max(z, r); } };
+    blocks.forEach(q => {
+      add(q.x, q.y, q.x + W, q.y1);
+      // край записей — с шагом 200: иначе от каждой линии у края масштаб у учеников менялся бы
+      inkOf(q).forEach(st => { const f = boxOf(st), l = f[0] < 0 ? Math.floor(f[0] / 200) * 200 : 0, r = f[2] > W ? W + Math.ceil((f[2] - W) / 200) * 200 : W; add(q.x + l, q.y + f[1], q.x + r, q.y + f[3]); });
+    });
+    const x0 = Math.max(w.x0, a), x1 = Math.min(w.x1, z), ok = x1 - x0 > 100;
+    return { k: b.key, s: S().key, x0: Math.round((ok ? x0 : w.x0) - b.x), y: Math.round(w.y0 - b.y), x1: Math.round((ok ? x1 : w.x1) - b.x), y1: Math.round(w.y1 - b.y),
+      z: Math.round(V.z * 100) / 100, h: b.blank ? 0 : b.h, c: net.call };
+  }
+  function callAll() {
+    net.call = Math.floor(Date.now() / 1000) % 1e6;
+    net.conn.setAt();
+    flash('Ученики переходят к вашему окну.');
+  }
   const loose = () => { if (student() && net.follow) { net.follow = false; ui(); } };
-  function toggleFollow() { net.follow = !net.follow; if (net.follow) goAt(); ui(); }
+  // нажатие всегда ведёт к учителю; отстать от него — просто пролистать
+  function followNow() { net.follow = true; if (net.at) goAt(); else flash('Жду связи с учителем.'); ui(); }
   function join(o) {
-    net = { id: o.id, key: o.key || null, by: o.key ? 't' : o.by, known: new Map(), sent: '', follow: true, at: null, ready: false, peers: 0, ok: true };
+    net = { id: o.id, key: o.key || null, by: o.key ? 't' : o.by, known: new Map(), sent: '', follow: true, at: null, wait: false, call: 0, ready: false, peers: 0, ok: true };
     const my = net, on = f => (...a) => { if (net === my) f(...a); };
     net.conn = window.boardLive.connect({
       id: o.id, key: o.key, by: o.by, meta: o.key ? netMeta() : null,
-      onOps: on(receive), onMeta: on(takeMeta), onAt: on(takeAt), onCur: on(takeCur),
+      onOps: on(receive), onMeta: on(takeMeta), onAt: on(takeAt), getAt: () => (net === my ? teacherAt() : null), onCur: on(takeCur),
+      name: myName, onAsk: on(() => askName(false)),
+      onHi: on(n => { if (!n && !onlyName()) net.conn.ask(); }),
       onPeers: on(n => { net.peers = n; ui(); }),
       onState: on(ok => { if (ok !== net.ok) { net.ok = ok; flash(ok ? 'Связь восстановлена.' : 'Нет связи. Записи отправятся, когда она появится.', !ok); } }),
       onGone: on(() => { const was = student(); leaveNet(); if (L.share) L.share.forget(); shareBox(); ui(); flash(was ? 'Учитель закрыл эту доску.' : 'Доска для учеников больше не открывается. Создайте новую ссылку.', true); }),
@@ -243,6 +282,34 @@
     if (o.key) net.sent = JSON.stringify(netMeta());
   }
   function leaveNet() { if (net) { net.conn.stop(); net = null; [...curs.keys()].forEach(dropCur); } }
+
+  // ---- имена на курсорах. На доске одного ученика учитель и так знает, кто пишет: имя берём из списка учеников или из названия
+  // доски, оно не покидает браузер учителя. Учеников несколько — каждый подписывается сам: имя хранится в его браузере (cmMe)
+  // и передаётся участникам напрямую вместе с курсором, в базу не пишется ----
+  function onlyName() {
+    if (!net || net.peers > 1) return '';
+    const kids = L.who ? L.who.kids() : [];
+    return kids.length === 1 ? kids[0][1] : !kids.length && L.named ? L.title : '';
+  }
+  let meMem = '';
+  const myName = () => { try { return localStorage.getItem('cmMe') || meMem; } catch (e) { return meMem; } };
+  function askName(again) {
+    const box = root.querySelector('.cm-mebox');
+    if (!box.hidden || (!again && (myName() || net.asked))) return;
+    net.asked = true;
+    closeBoxes(box);
+    box.innerHTML = `<form><p>Как вас зовут? Имя увидят рядом с вашим курсором учитель и другие ученики на этой доске.</p><input maxlength="30" autocomplete="off" aria-label="Ваше имя" placeholder="Имя и фамилия">
+      <div class="cm-share-b"><button class="cm-b cm-t cm-main" type="submit">Готово</button><button class="cm-b cm-t" type="button" data-c="noname">Не сейчас</button></div></form>`;
+    box.querySelector('input').value = myName();
+    box.hidden = false;
+    box.querySelector('form').addEventListener('submit', e => {
+      e.preventDefault();
+      meMem = box.querySelector('input').value.trim();
+      try { localStorage.setItem('cmMe', meMem); } catch (x) { /* до закрытия страницы */ }
+      box.hidden = true;
+      if (net) net.conn.hello();
+    });
+  }
 
   // ---- курсоры друг друга: место — в координатах блока, поэтому масштаб и окно у каждого могут быть свои ----
   const curs = new Map();   // код участника → {el, k, x, y, timer}
@@ -263,7 +330,7 @@
     sendCur();
   }
   function dropCur(id) { const c = curs.get(id); if (c) { clearTimeout(c.timer); c.el.remove(); curs.delete(id); } }
-  function takeCur(id, p) {
+  function takeCur(id, p, name) {
     if (!p) { dropCur(id); return; }
     if (typeof p.k !== 'string' || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
     let c = curs.get(id);
@@ -272,10 +339,11 @@
       const used = [...curs.values()].map(x => x.color), color = id === 't' ? '#0052CC' : ['#E4572E', '#1E8E3E', '#8E24AA', '#B26A00'].find(x => !used.includes(x)) || '#E4572E';
       const el = document.createElement('div');
       el.className = 'cm-peer';
-      el.innerHTML = `<svg width="24" height="26" viewBox="0 0 24 26"><path d="M3 2v18l4.8-4.4 3.2 7.4 3.2-1.4-3.2-7.200H18z" fill="${color}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg><span style="background:${color}">${id === 't' ? 'Учитель' : 'Ученик'}</span>`;
+      el.innerHTML = `<svg width="24" height="26" viewBox="0 0 24 26"><path d="M3 2v18l4.8-4.4 3.2 7.4 3.2-1.4-3.2-7.200H18z" fill="${color}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg><span style="background:${color}"></span>`;
       board.appendChild(el);
       curs.set(id, c = { el, color });
     }
+    c.el.querySelector('span').textContent = id === 't' ? 'Учитель' : onlyName() || name || 'Ученик';
     const jump = c.k !== p.k;
     Object.assign(c, { k: p.k, x: p.x, y: p.y });
     c.el.classList.toggle('glide', !jump);
@@ -303,7 +371,7 @@
   // оттуда — в статистику и отчёт ----
   let whoList = null, pendMark = null;
   const MK = { self: '✓ Сам', help: 'С подсказкой', no: '✗ Не решил' };
-  function closeBoxes(but) { root.querySelectorAll('.cm-whobox, .cm-markbox, .cm-lookbox').forEach(x => { if (x !== but) x.hidden = true; }); }
+  function closeBoxes(but) { root.querySelectorAll('.cm-whobox, .cm-markbox, .cm-lookbox, .cm-mebox').forEach(x => { if (x !== but) x.hidden = true; }); }
   function toggleWho() { const box = root.querySelector('.cm-whobox'); closeBoxes(box); box.hidden = !box.hidden; if (!box.hidden) whoBox(); ui(); }
   function whoBox(text) {
     const box = root.querySelector('.cm-whobox'), w = L.who;
@@ -398,7 +466,7 @@
     if (box.hidden) return;
     const b = (attr, t, on) => `<button class="cm-b cm-t" type="button" ${attr} aria-pressed="${on}">${t}</button>`;
     box.innerHTML = `<p>Фон</p><div class="cm-share-b">${Object.entries(BGS).map(([k, t]) => b(`data-bg="${k}"`, t, view.bg === k)).join('')}</div>
-      <p class="cm-look-h">Тема</p><div class="cm-share-b">${b('data-dark="0"', 'Светлая', !view.dark)}${b('data-dark="1"', 'Тёмная', view.dark)}</div>`;
+      <p class="cm-look-h">Тема</p><div class="cm-share-b">${b('data-dark="0"', 'Светлая', !view.dark)}${b('data-dark="1"', 'Тёмная', view.dark)}</div>${student() ? `<p class="cm-look-h">Имя у курсора</p><button class="cm-b cm-t" type="button" data-c="myname">${esc(myName() || 'Подписаться')}</button>` : ''}`;
   }
   function setView(v) {
     view = { ...view, ...v };
@@ -530,7 +598,8 @@
       <div class="cm-p cm-right">
         <button class="cm-b cm-t" type="button" data-c="who" title="Ученик в приложении: итоги задач пойдут в его статистику и отчёт" hidden></button>
         <button class="cm-b cm-t" type="button" data-c="share" title="Открыть доску ученикам по ссылке" hidden></button>
-        <button class="cm-b cm-t" type="button" data-c="follow" title="Доска листается вслед за учителем" hidden>За учителем</button>
+        <button class="cm-b cm-t" type="button" data-c="follow" title="Перейти к окну учителя и листать вслед за ним" hidden>За учителем</button>
+        <button class="cm-b cm-t" type="button" data-c="callall" title="Перевести всех учеников к вашему окну" hidden>Все ко мне</button>
         <button class="cm-b cm-t" type="button" data-c="ans" title="Ответ (A)">Ответ</button>
         <button class="cm-b cm-t" type="button" data-c="sol" title="Решение (S)">Решение</button>
         <button class="cm-b cm-t" type="button" data-c="pdf" title="Скачать занятие с записями">PDF</button>
@@ -543,6 +612,7 @@
       <div class="cm-share cm-whobox cm-p" hidden></div>
       <div class="cm-share cm-markbox cm-p" hidden></div>
       <div class="cm-share cm-lookbox cm-p" hidden></div>
+      <div class="cm-share cm-mebox cm-p" hidden></div>
       <div class="cm-toc cm-p" hidden></div>
       <div class="cm-left">
         <div class="cm-p">
@@ -743,7 +813,7 @@
       const top = (TOPBAR - V.y) / V.z, z = fitZ();
       V = { x: LEFT - (S().x || 0) * z, y: TOPBAR - top * z, z };
     }
-    apply();
+    if (student() && net.follow && net.at) goAt(); else apply();
   }
   // начало блока — под верхними панелями
   // по горизонтали — на столбец блока b: при подогнанном масштабе ровно, иначе на столько же, на сколько сдвинут текущий
@@ -755,6 +825,7 @@
     apply();
   }
   function fit() {
+    loose();
     fitted = true;
     V = { x: LEFT, y: 0, z: fitZ() };
     goTo(cur);
@@ -792,14 +863,14 @@
     ui();
     curs.forEach(c => { c.el.classList.remove('glide'); placeCur(c); });
     sendCur();   // лист уехал из-под курсора
-    if (net && net.key && blocks.length) { const b = S(); net.conn.setAt({ k: b.key, y: Math.round((TOPBAR - V.y) / V.z - b.y), h: b.blank ? 0 : b.h }); }
+    if (net && net.key) net.conn.setAt();
   }
   // колесо листает столбец (Shift — вбок), Ctrl + колесо и щипок тачпада — масштаб к курсору
   function wheel(e) {
     e.preventDefault();
     if (drag) return;
     const u = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? vh * 0.8 : 1, dx = e.deltaX * u, dy = e.deltaY * u;
-    if (e.ctrlKey) { const [x, y] = scr(e); zoomAt(x, y, Math.exp(-Math.max(-120, Math.min(120, dy)) * (Math.abs(dy) >= 80 ? 0.0015 : 0.01))); }
+    if (e.ctrlKey) { loose(); const [x, y] = scr(e); zoomAt(x, y, Math.exp(-Math.max(-120, Math.min(120, dy)) * (Math.abs(dy) >= 80 ? 0.0015 : 0.01))); }
     else if (e.shiftKey && !dx) scroll(dy, 0);
     else scroll(dx, dy);
   }
@@ -1490,6 +1561,7 @@
     // ученику ответы, решения и чистые листы не показываем
     c('ans')[0].hidden = c('sol')[0].hidden = c('blank')[0].hidden = student();
     c('follow')[0].hidden = !student();
+    c('callall')[0].hidden = !net || student();
     c('follow')[0].setAttribute('aria-pressed', String(student() && net.follow));
     const W2 = L.who && !student(), kids = W2 ? L.who.kids() : [], group = kids.length > 1;
     c('who')[0].hidden = !W2;
@@ -1520,7 +1592,7 @@
     if (document.fullscreenElement) document.exitFullscreen();
     else if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
   }
-  const zoomBy = k => zoomAt(vw / 2, vh / 2, k);
+  const zoomBy = k => { loose(); zoomAt(vw / 2, vh / 2, k); };
 
   function onClick(e) {
     const b = e.target.closest('button');
@@ -1540,7 +1612,7 @@
     else if (d.dark) setView({ dark: d.dark === '1' });
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, calc: () => window.boardCalc.toggle(root), who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, calc: () => window.boardCalc.toggle(root), who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), myname: () => askName(true), noname: () => closeBoxes(), follow: followNow, callall: callAll, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
       clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: inkOf(S()).filter(st => !canEdit(st)) }); } },
     }[d.c] || (() => {}))();
   }
