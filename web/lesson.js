@@ -190,7 +190,7 @@
   });
   const loadClass = () => {
     if (!classLoad) {
-      classLoad = Promise.all([script('live-src', 'web/live.js'), script('class-src', 'web/class.js')]);
+      classLoad = Promise.all([script('live-src', 'web/live.js'), script('class-src', 'web/class.js'), script('calc-src', 'web/calc.js')]);
       classLoad.catch(() => { classLoad = null; });
     }
     return classLoad;
