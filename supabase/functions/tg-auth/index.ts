@@ -27,7 +27,8 @@
 //     балл учителя, максимум]], в teacher — p2: {tg_id: [...]} (без таблицы part2, миграция 008, — null).
 //   action "p2_photo", task_id, max, img (JPEG в base64) — фото решения к задаче 2 части (до 4 на задачу, хранилище part2,
 //     миграция 016); создаёт ответ, если его не было, и снова отдаёт задачу на проверку. Ответ {photos: [[имя, ссылка], ...]}.
-//     "p2_photo_del", task_id, name — убрать фото. p2_grade принимает и marks — пометки учителя пером {имя фото: [[цвет,
+//     С answer (пробник: «… (пробник)») ответ записывается вместе с фото. Балл учителя за задачу пробника меняет итог
+//     последнего пробника ученика с этой задачей (examAdjust). "p2_photo_del", task_id, name — убрать фото. p2_grade принимает и marks — пометки учителя пером {имя фото: [[цвет,
 //     толщина, [x, y, …]], …]}, координаты 0…10000 от ширины и высоты фото. В progress у p2 шестой элемент — фото
 //     [[имя, ссылка]], седьмой — пометки; в teacher — седьмой и восьмой (ссылки живут сутки).
 //     Хранилище почти полно (больше 850 МБ, миграция 017) — новое фото удаляет старые до 700 МБ, сначала проверенные.
@@ -347,6 +348,20 @@ export function cleanMarks(m: unknown): Record<string, unknown[]> | null | undef
   return Object.keys(out).length ? out : null;
 }
 
+// Балл учителя за задачу 2 части пробника: последний пробник ученика с этой задачей получает разницу
+// с прежним баллом (самооценкой или прошлым баллом учителя). Сайт ученика при следующей записи пробника
+// тоже берёт балл учителя (web/exam.js), так что итог не откатится.
+export async function examAdjust(db: any, tg_id: number, task_id: string, delta: number): Promise<boolean> {
+  if (!delta) return false;
+  const { data: ex, error } = await db.from('exams').select('finished_at, p1, p2').eq('tg_id', tg_id)
+    .contains('task_ids', [task_id]).order('finished_at', { ascending: false }).limit(1).maybeSingle();
+  if (error || !ex) return false;
+  const p2 = Math.max(0, Math.min(17, ex.p2 + delta));
+  const { error: e2 } = await db.from('exams').update({ p2, score: ex.p1 + p2, updated_at: new Date().toISOString() })
+    .eq('tg_id', tg_id).eq('finished_at', ex.finished_at);
+  return !e2;
+}
+
 // teachers — Telegram id учителей из секрета TEACHER_IDS (через запятую); secret — BOT_TOKEN, ключ для кодов ссылок.
 // send — отправка сообщения от бота (в тестах её нет: тогда уведомлений о ДЗ не шлём).
 export type Send = (id: number, text: string, button: { text: string; url?: string; web_app?: { url: string } }) => Promise<boolean>;
@@ -479,10 +494,16 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
       if (marks === undefined) return [400, { ok: false, error: 'bad request' }];
       upd.marks = marks;
     }
+    // прежние баллы и ответ: ответ пробника — балл учителя заменяет в итоге пробника прежний (свой или учителя)
+    const { data: was } = await db.from('part2').select('answer, self_score, teacher_score').eq('tg_id', tg_id).eq('task_id', task_id).maybeSingle();
     const { data, error } = await db.from('part2').update(upd)
       .eq('tg_id', tg_id).eq('task_id', task_id).gte('max_score', score).select('max_score');
     if (error) return [500, { ok: false, error: 'db' }];
     if (!data || !data.length) return [404, { ok: false, error: 'not found' }];
+    if (was && /\(пробник\)\s*$/.test(String(was.answer || ''))) {
+      const delta = score - (was.teacher_score ?? was.self_score ?? 0);
+      await examAdjust(db, tg_id, task_id, delta);
+    }
     // балл учителя — последняя попытка ученика по задаче: от неё считаются освоение номера и прогноз
     const max = data[0].max_score;
     const { error: e2 } = await db.from('attempts').insert({ tg_id, task_id, answer: `учитель: балл ${score} из ${max}`, correct: score === max });
@@ -502,10 +523,13 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const name = `${Date.now().toString(36)}${hwCode().slice(0, 4)}.jpg`;
     if (!await photoPut(db, photoPath(user.id, task_id, name), bytes)) return [500, { ok: false, error: 'storage' }];
     const photos = [...old, name], now = new Date().toISOString();
+    // ответ к фото (пробник присылает свой ответ с пометкой «(пробник)», чтобы учитель видел, откуда задача)
+    const ans = typeof body.answer === 'string' && body.answer.trim() ? body.answer.trim().slice(0, 2000) : null;
     // новое фото — задача снова ждёт проверки; ответа ещё не было — сдаём прочерк, как при балле без ответа
     const { error } = row
-      ? await db.from('part2').update({ photos, teacher_score: null, checked_at: null, updated_at: now }).eq('tg_id', user.id).eq('task_id', task_id)
-      : await db.from('part2').insert({ tg_id: user.id, task_id, answer: '—', max_score: max, photos, updated_at: now });
+      ? await db.from('part2').update({ photos, teacher_score: null, checked_at: null, updated_at: now, ...(ans ? { answer: ans } : {}) })
+        .eq('tg_id', user.id).eq('task_id', task_id)
+      : await db.from('part2').insert({ tg_id: user.id, task_id, answer: ans || '—', max_score: max, photos, updated_at: now });
     if (error) { await db.storage.from(PHOTO_BUCKET).remove([photoPath(user.id, task_id, name)]); return [500, { ok: false, error: 'db' }]; }
     await photoTrim(db, photoPath(user.id, task_id, name));
     const urls = await photoUrls(db, photoPaths(user.id, task_id, photos));

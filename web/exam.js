@@ -99,12 +99,17 @@
     return 0;
   }
 
+  // балл учителя за задачу 2 части этого пробника (Телеграм, таблица part2): важнее самооценки
+  const P2_EXAM = /\(пробник\)\s*$/;
+  const p2Row = t => window.tgP2 && window.tgP2[t.id];
+  const teacherOf = t => { const r = p2Row(t); return r && P2_EXAM.test(r.a || '') && r.teacher !== null && r.teacher !== undefined ? r.teacher : undefined; };
+  const gradeOf = t => teacherOf(t) ?? exam.self[t.id];
   function scores() {
     const ts = tasks();
     const p1 = ts.filter(t => t.kim <= P1_LAST).reduce((a, t) => a + points(t, exam.answers[t.id]), 0);
     const p2t = ts.filter(t => t.kim > P1_LAST);
-    const graded = p2t.filter(t => exam.self[t.id] !== undefined);
-    const p2 = graded.reduce((a, t) => a + exam.self[t.id], 0);
+    const graded = p2t.filter(t => gradeOf(t) !== undefined);
+    const p2 = graded.reduce((a, t) => a + gradeOf(t), 0);
     return { p1, p2, graded: graded.length, p2n: p2t.length };
   }
 
@@ -213,10 +218,18 @@
         const p = points(t, a);
         mark = `<span class="chip mark ${p === max ? 'ok' : p ? 'part' : 'bad'}">${p} из ${max}</span>`;
       } else {
-        const g = exam.self[t.id];
+        const g = gradeOf(t), tch = teacherOf(t), r = p2Row(t), own = r && P2_EXAM.test(r.a || '');
         mark = `<span class="chip mark ${g === undefined ? '' : g === max ? 'ok' : g ? 'part' : 'bad'}">${g === undefined ? 'не оценено' : `${g} из ${max}`}</span>`;
-        grade = `<div class="grade"><span>Ваш балл по решению:</span>${Array.from({ length: max + 1 }, (_, p) =>
+        // проверил учитель — его балл вместо кнопок самооценки (новая самооценка сбросила бы его проверку)
+        grade = tch !== undefined ? `<p class="tgrade done">Учитель проверил: ${tch} из ${max}</p>`
+          : `<div class="grade"><span>Ваш балл по решению:</span>${Array.from({ length: max + 1 }, (_, p) =>
           `<button type="button" class="btn" data-grade="${p}" aria-pressed="${g === p}">${p}</button>`).join('')}</div>`;
+        // фото решения (только в Телеграме): учитель проверит его в кабинете
+        if (window.tgApi && window.tgP2 && window.p2Photo) {
+          const ph = own ? r.ph || [] : [];
+          grade += `<div class="p2ph"><span class="p2-ths">${window.p2Photo.thumbs(ph, own && r.mk, tch === undefined)}</span>${tch === undefined && ph.length < 4
+            ? `<label class="btn p2-add">${ph.length ? '📷 Ещё фото' : '📷 Фото решения'}<input type="file" accept="image/*" multiple hidden></label>` : ''}<span class="p2-msg small"></span></div>`;
+        }
       }
       const yours = t.check === 'none' ? '' : `<p>Ваш ответ: <b>${a ? esc(a) : '—'}</b>${a && t.answer ? (isRight(t, a) ? ' <span class="okc">верно</span>' : ' <span class="badc">неверно</span>') : ''}
         · Правильный: <b>${answerHtml(t)}</b></p>`;
@@ -270,6 +283,10 @@
       sb.setAttribute('aria-expanded', String(!r.hidden));
       return;
     }
+    const pd = e.target.closest('[data-phdel]');
+    if (pd) { delPhoto(art, pd.dataset.phdel); return; }
+    const ph = e.target.closest('[data-ph]');
+    if (ph) { const r = p2Row({ id: art.dataset.id }); window.p2Photo.view({ photos: r.ph, marks: r.mk }); return; }
     const gb = e.target.closest('[data-grade]');
     if (gb) {
       exam.self[art.dataset.id] = +gb.dataset.grade;
@@ -287,6 +304,43 @@
       window.scrollTo(0, y);
     }
   });
+  // ---- фото решений 2 части (web/p2photo.js): сразу на сервер, вместе с ответом пробника ----
+  const rerender = () => { const y = window.scrollY; renderResult(); window.scrollTo(0, y); };
+  $('ex-review').addEventListener('change', async e => {
+    const inp = e.target.closest('.p2-add input');
+    if (!inp) return;
+    const art = inp.closest('article[data-id]'), t = tasks().find(x => x.id === art.dataset.id);
+    const files = [...inp.files], msg = art.querySelector('.p2-msg');
+    inp.value = '';
+    if (!t) return;
+    const answer = (String(exam.answers[t.id] || '').trim() || '—') + ' (пробник)';
+    for (const file of files) {
+      const r = p2Row(t);
+      if (r && P2_EXAM.test(r.a || '') && (r.ph || []).length >= 4) break;
+      msg.textContent = 'Отправляю фото…';
+      let img;
+      try { img = await window.p2Photo.compress(file); } catch (err) { msg.textContent = 'Это не похоже на фото. Выберите снимок решения.'; continue; }
+      const res = await window.tgApi('p2_photo', { task_id: t.id, max: PTS[t.kim], img, answer });
+      if (!res) { msg.textContent = 'Фото не отправилось. Проверьте интернет и попробуйте ещё раз.'; return; }
+      // строка 2 части теперь про этот пробник: ответ, самооценка (если была) и фото
+      const was = window.tgP2[t.id];
+      const own = was && P2_EXAM.test(was.a || '');
+      window.tgP2[t.id] = { a: answer, self: own ? was.self : null, teacher: null, max: PTS[t.kim], ph: res.photos, mk: own ? was.mk : null };
+      rerender();
+    }
+  });
+  function delPhoto(art, name) {
+    const r = p2Row({ id: art.dataset.id }), msg = art.querySelector('.p2-msg');
+    if (!r || !window.tgApi) return;
+    msg.textContent = 'Убираю фото…';
+    window.tgApi('p2_photo_del', { task_id: art.dataset.id, name }).then(res => {
+      if (!res) { msg.textContent = 'Не получилось убрать фото. Попробуйте ещё раз.'; return; }
+      r.ph = (r.ph || []).filter(p => p[0] !== name);
+      if (r.mk) delete r.mk[name];
+      rerender();
+    });
+  }
+
   $('ex-copy').addEventListener('click', () => {
     const url = variantUrl(exam);
     const ok = () => { $('ex-msg').textContent = 'Ссылка на этот вариант скопирована'; };
@@ -300,7 +354,8 @@
   });
 
   // вход в Телеграме закончился позже, чем ученик завершил пробник: отправляем итог сейчас
-  document.addEventListener('tg-progress', () => { if (exam && exam.finished) record(); });
+  // там же приходят баллы учителя и фото 2 части — перерисовать итог
+  document.addEventListener('tg-progress', () => { if (exam && exam.finished) { record(); if (!$('ex-result').hidden) rerender(); } });
 
   // ---- запуск ----
   function start() {
