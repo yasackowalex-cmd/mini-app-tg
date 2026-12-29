@@ -292,7 +292,9 @@
     return kids.length === 1 ? kids[0][1] : !kids.length && L.named ? L.title : '';
   }
   let meMem = '';
-  const myName = () => { try { return localStorage.getItem('cmMe') || meMem; } catch (e) { return meMem; } };
+  // в приложении — имя из профиля
+  const myName = () => { if (window.tgName) return window.tgName; try { return localStorage.getItem('cmMe') || meMem; } catch (e) { return meMem; } };
+  document.addEventListener('tg-name', () => { if (student()) net.conn.rename(); });
   function askName(again) {
     const box = root.querySelector('.cm-mebox');
     if (!box.hidden || (!again && (myName() || net.asked))) return;
@@ -362,8 +364,9 @@
     if (box.hidden) return;
     const s = L.share, url = net && s.url(net.id);
     box.innerHTML = text ? `<p>${text}</p>` : !s.key() ? '<p>Чтобы открыть доску ученикам, браузер должен узнать вас. Откройте банк в Телеграме и нажмите там «Доски» или «На доску»: откроется этот сайт, и кнопка заработает. Это нужно один раз на каждом компьютере.</p>'
-      : net ? `<p>По этой ссылке ученик видит ваши записи и пишет сам. Вход не нужен.</p><input readonly value="${esc(url)}" aria-label="Ссылка для ученика">
-        <div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="copy">Скопировать</button><button class="cm-b cm-t" type="button" data-c="unshare">Закрыть доступ</button></div>`
+      : net ? `<p>Через Телеграм: имя из приложения</p><div class="cm-link"><input readonly data-u="tg" value="${esc(s.tg(net.id))}" aria-label="Ссылка через Телеграм"><button class="cm-b cm-t cm-main" type="button" data-c="copy">Скопировать</button></div>
+        <p>В браузере: без входа, имя вводит ученик</p><div class="cm-link"><input readonly data-u="web" value="${esc(url)}" aria-label="Ссылка для браузера"><button class="cm-b cm-t" type="button" data-c="copy">Скопировать</button></div>
+        <div class="cm-share-b"><button class="cm-b cm-t" type="button" data-c="unshare">Закрыть доступ</button></div>`
       : '<p>Ученик откроет эту доску по ссылке, увидит ваши записи и сможет писать сам.</p><div class="cm-share-b"><button class="cm-b cm-t cm-main" type="button" data-c="mkshare">Создать ссылку</button></div>';
   }
   // ---- работа на занятии: доска связана с учениками из приложения (L.who, lesson.js; на занятии в группе — несколько),
@@ -466,7 +469,7 @@
     if (box.hidden) return;
     const b = (attr, t, on) => `<button class="cm-b cm-t" type="button" ${attr} aria-pressed="${on}">${t}</button>`;
     box.innerHTML = `<p>Фон</p><div class="cm-share-b">${Object.entries(BGS).map(([k, t]) => b(`data-bg="${k}"`, t, view.bg === k)).join('')}</div>
-      <p class="cm-look-h">Тема</p><div class="cm-share-b">${b('data-dark="0"', 'Светлая', !view.dark)}${b('data-dark="1"', 'Тёмная', view.dark)}</div>${student() ? `<p class="cm-look-h">Имя у курсора</p><button class="cm-b cm-t" type="button" data-c="myname">${esc(myName() || 'Подписаться')}</button>` : ''}`;
+      <p class="cm-look-h">Тема</p><div class="cm-share-b">${b('data-dark="0"', 'Светлая', !view.dark)}${b('data-dark="1"', 'Тёмная', view.dark)}</div>${student() && !window.tgName ? `<p class="cm-look-h">Имя у курсора</p><button class="cm-b cm-t" type="button" data-c="myname">${esc(myName() || 'Подписаться')}</button>` : ''}`;
   }
   function setView(v) {
     view = { ...view, ...v };
@@ -499,7 +502,7 @@
   }
   function copyShare(b) {
     const done = () => { b.textContent = 'Скопировано'; setTimeout(() => { b.textContent = 'Скопировать'; }, 1500); };
-    const i = root.querySelector('.cm-share input');
+    const i = b.parentNode.querySelector('input');
     if (navigator.clipboard) navigator.clipboard.writeText(i.value).then(done, () => i.select()); else i.select();
   }
   function unShare(b) {

@@ -197,6 +197,7 @@
     sync();
     return {
       push, setMeta, setAt, setCur, hello,
+      rename: () => { hello(); if (cur) setCur(cur); },   // имя сменилось: подписать и курсор, который сейчас стоит
       ask: () => cast('who', {}),
       stop() {
         leave();
