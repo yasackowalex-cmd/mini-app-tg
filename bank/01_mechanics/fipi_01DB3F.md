@@ -30,10 +30,10 @@ source: Открытый банк заданий ФИПИ, ЕГЭ (задани�
   \draw[thick] (4.0,1.5) circle (1.5);
   \fill (4.0,1.5) circle (1.3pt) node[above] {$O$};
   \draw[-{Stealth[scale=0.6]}] (4.0,1.5) -- (3.0,0.38); \node at (3.35,1.05) {$R$};
-  \draw[thick, fill=brandSecondary!45, rotate around={-30:(0.12,2.75)}] (-0.05,2.65) rectangle (0.3,2.95);
-  \draw[thick, fill=brandSecondary!45, rotate around={53:(5.38,2.15)}] (5.22,2.0) rectangle (5.56,2.32);
+  \draw[thick, fill=brandSecondary!45, shift={(0.237,2.786)}, rotate=11.88] (-0.16,-0.16) rectangle (0.16,0.16);
+  \draw[thick, fill=brandSecondary!45, shift={(5.297,1.835)}, rotate=14.48] (-0.16,-0.16) rectangle (0.16,0.16);
   \draw[thin] (-0.5,3.2) -- (0,3.2); \draw[{Stealth[scale=0.6]}-{Stealth[scale=0.6]}] (-0.35,0) -- (-0.35,3.2) node[midway, left] {$H$};
-  \draw[thin] (5.6,2.15) -- (6.1,2.15); \draw[{Stealth[scale=0.6]}-{Stealth[scale=0.6]}] (5.95,0) -- (5.95,2.15) node[midway, right] {$h$};
+  \draw[thin] (5.5,1.875) -- (6.1,1.875); \draw[{Stealth[scale=0.6]}-{Stealth[scale=0.6]}] (5.95,0) -- (5.95,1.875) node[midway, right] {$h$};
 \end{tikzpicture}
 ```
 
