@@ -47,6 +47,7 @@
     prev: '<path d="M14 6l-6 6 6 6"/>',
     next: '<path d="M10 6l6 6-6 6"/>',
     full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 17.5h.01M12 17.5h.01M15.5 17.5h.01"/>',
     minus: '<path d="M6 12h12"/>',
     plus: '<path d="M6 12h12M12 6v12"/>',
   };
@@ -557,6 +558,7 @@
           ${btn('data-c="redo"', 'redo', 'Вернуть (Ctrl+Y)')}
           ${btn('data-c="clear"', 'trash', 'Стереть все записи у этой задачи')}
         </div>
+        <div class="cm-p">${btn('data-c="calc"', 'calc', 'Калькулятор (K)')}</div>
       </div>
       <div class="cm-p cm-opt">
         <div class="cm-o-sh">${Object.entries(SHAPES).map(([k, v]) => btn(`data-shape="${k}"`, k, v)).join('')}</div>
@@ -581,6 +583,7 @@
     board = q('.cm-board'); col = q('.cm-stack'); cv = q('.cm-cv'); live = q('.cm-live'); cursor = q('.cm-cur');
     ctx = cv.getContext('2d'); lctx = live.getContext('2d');
     root.addEventListener('click', onClick);
+    root.addEventListener('calc', () => { if (L) ui(); });
     root.addEventListener('contextmenu', e => e.preventDefault());
     live.addEventListener('pointerdown', down);
     live.addEventListener('pointermove', move);
@@ -1491,6 +1494,7 @@
     const W2 = L.who && !student(), kids = W2 ? L.who.kids() : [], group = kids.length > 1;
     c('who')[0].hidden = !W2;
     if (W2) c('who')[0].textContent = !kids.length ? '👤 Ученик?' : group ? `👥 ${kids.length} ${kids.length < 5 ? 'ученика' : 'учеников'}` : '👤 ' + kids[0][1];
+    c('calc')[0].setAttribute('aria-pressed', String(window.boardCalc.isOpen()));
     c('look')[0].setAttribute('aria-pressed', String(!root.querySelector('.cm-lookbox').hidden));
     c('who')[0].setAttribute('aria-pressed', String(!root.querySelector('.cm-whobox').hidden));
     const mk = root.querySelector('.cm-marks'), m = W2 && s.t && !group ? ((L.who.marks()[s.t.id] || {})[(kids[0] || [])[0]] || {}).m : '';
@@ -1536,7 +1540,7 @@
     else if (d.dark) setView({ dark: d.dark === '1' });
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, calc: () => window.boardCalc.toggle(root), who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), follow: toggleFollow, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
       clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: inkOf(S()).filter(st => !canEdit(st)) }); } },
     }[d.c] || (() => {}))();
   }
@@ -1558,7 +1562,7 @@
     };
     // буквы — по коду клавиши, чтобы работали и в русской раскладке
     const codes = { KeyV: () => setTool('sel'), KeyH: () => setTool('hand'), KeyP: () => setTool('pen'), KeyM: () => setTool('hl'), KeyL: () => setTool('shape'), KeyE: () => setTool('er'),
-      KeyA: toggleAns, KeyS: toggleSol, KeyF: fullscreen, KeyN: addBlank, KeyR: ref };
+      KeyA: toggleAns, KeyS: toggleSol, KeyF: fullscreen, KeyN: addBlank, KeyR: ref, KeyK: () => window.boardCalc.toggle(root) };
     const f = map[k] || codes[e.code] || (/^[1-5]$/.test(k) ? () => setColor(COLORS[+k - 1]) : null);
     if (f) { e.preventDefault(); f(); }
   }
@@ -1618,6 +1622,7 @@
     myPtr = null;
     openNo++;
     if (!root || root.hidden) return;
+    window.boardCalc.hide();
     if (saveTimer) saveNow();
     leaveNet();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
