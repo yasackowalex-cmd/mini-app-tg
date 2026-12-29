@@ -200,6 +200,8 @@
     ready = true;
     flush();
     // ответы на 2 часть: {task_id: {a: ответ, self, teacher, max}}; null — сервер их не хранит (нет таблицы part2)
+    // ученик учителя (или сам учитель): 2 часть проверяет учитель, фото можно, самооценки нет
+    window.tgMine = res.mine === true;
     window.tgP2 = Array.isArray(res.p2)
       ? Object.fromEntries(res.p2.map(([id, a, self, teacher, max, ph, mk]) => [id, { a, self, teacher, max, ph: ph || [], mk: mk || null }])) : null;
     if (window.tgP2) for (const it of mem) {

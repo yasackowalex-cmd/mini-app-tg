@@ -103,7 +103,9 @@
   const P2_EXAM = /\(пробник\)\s*$/;
   const p2Row = t => window.tgP2 && window.tgP2[t.id];
   const teacherOf = t => { const r = p2Row(t); return r && P2_EXAM.test(r.a || '') && r.teacher !== null && r.teacher !== undefined ? r.teacher : undefined; };
-  const gradeOf = t => teacherOf(t) ?? exam.self[t.id];
+  // ученик учителя (tgMine): самооценки нет, балл ставит учитель; пустая задача без фото — 0
+  const blank = t => !String(exam.answers[t.id] || '').trim() && !((p2Row(t) && P2_EXAM.test(p2Row(t).a || '') && p2Row(t).ph) || []).length;
+  const gradeOf = t => teacherOf(t) ?? (window.tgMine ? (blank(t) ? 0 : undefined) : exam.self[t.id]);
   function scores() {
     const ts = tasks();
     const p1 = ts.filter(t => t.kim <= P1_LAST).reduce((a, t) => a + points(t, exam.answers[t.id]), 0);
@@ -188,8 +190,22 @@
       const a = String(exam.answers[t.id] || '').trim();
       if (a && t.check !== 'none' && t.answer) window.tgQueue('attempt', { task_id: t.id, answer: a, correct: isRight(t, a) });
     });
+    sendP2();
     record();
     show('result');
+  }
+
+  // ученик учителя: ответы 2 части — учителю на проверку (самооценки, с которой они уходили раньше, нет).
+  // Вход мог закончиться позже завершения пробника — тогда отправляем по событию tg-progress.
+  function sendP2() {
+    // старые пробники не трогаем: повторная сдача сбросила бы балл учителя
+    if (!window.tgQueue || !window.tgMine || !window.tgP2 || !exam.finished || exam.p2sent || Date.now() - exam.finished > 2 * 864e5) return;
+    tasks().filter(t => t.kim > P1_LAST).forEach(t => {
+      const a = String(exam.answers[t.id] || '').trim(), r = p2Row(t);
+      if (a && !(r && r.a === a + ' (пробник)')) window.tgQueue('p2_submit', { task_id: t.id, answer: a + ' (пробник)', max: PTS[t.kim] });
+    });
+    exam.p2sent = true;
+    save();
   }
 
   // итог пробника в историю (обновляется, пока ученик оценивает вторую часть)
@@ -209,7 +225,7 @@
     $('ex-score').innerHTML = `<div class="big">${OGE ? `${ogeMark(s.p1 + s.p2)} <small>отметка</small>` : `${testScore(s.p1 + s.p2)} <small>тестовых баллов из 100</small>`}</div>
       <p>Первичный балл: <b>${s.p1 + s.p2} из ${MAX}</b></p>
       <p>Часть 1: <b>${s.p1} из ${PART1_MAX}</b> · Часть 2: <b>${s.graded === s.p2n ? `${s.p2} из ${MAX - PART1_MAX}` : `оценено ${s.graded} из ${s.p2n}`}</b></p>
-      ${s.graded < s.p2n ? '<p class="muted small">Вторую часть оцените сами: сравните своё решение с решением под задачей и поставьте балл.</p>' : ''}
+      ${s.graded < s.p2n ? `<p class="muted small">${window.tgMine ? 'Вторую часть проверит учитель. Приложите фото решений.' : 'Вторую часть оцените сами: сравните своё решение с решением под задачей и поставьте балл.'}</p>` : ''}
       <p class="muted small">${OGE ? 'Отметка по шкале: 0–9 баллов — «2», 10–19 — «3», 20–29 — «4», 30–39 — «5».' : 'Тестовый балл по шкале перевода 2027 года.'}</p>`;
     $('ex-review').innerHTML = ts.map((t, i) => {
       const a = String(exam.answers[t.id] || '').trim(), max = PTS[t.kim];
@@ -222,10 +238,11 @@
         mark = `<span class="chip mark ${g === undefined ? '' : g === max ? 'ok' : g ? 'part' : 'bad'}">${g === undefined ? 'не оценено' : `${g} из ${max}`}</span>`;
         // проверил учитель — его балл вместо кнопок самооценки (новая самооценка сбросила бы его проверку)
         grade = tch !== undefined ? `<p class="tgrade done">Учитель проверил: ${tch} из ${max}</p>`
+          : window.tgMine ? `<p class="tgrade">${g === 0 ? 'Нет ответа' : 'Ждёт проверки учителем'}</p>`
           : `<div class="grade"><span>Ваш балл по решению:</span>${Array.from({ length: max + 1 }, (_, p) =>
           `<button type="button" class="btn" data-grade="${p}" aria-pressed="${g === p}">${p}</button>`).join('')}</div>`;
         // фото решения (только в Телеграме): учитель проверит его в кабинете
-        if (window.tgApi && window.tgP2 && window.p2Photo) {
+        if (window.tgApi && window.tgP2 && window.p2Photo && window.tgMine) {
           const ph = own ? r.ph || [] : [];
           grade += `<div class="p2ph"><span class="p2-ths">${window.p2Photo.thumbs(ph, own && r.mk, tch === undefined)}</span>${tch === undefined && ph.length < 4
             ? `<label class="btn p2-add">${ph.length ? '📷 Ещё фото' : '📷 Фото решения'}<input type="file" accept="image/*" multiple hidden></label>` : ''}<span class="p2-msg small"></span></div>`;
@@ -355,7 +372,7 @@
 
   // вход в Телеграме закончился позже, чем ученик завершил пробник: отправляем итог сейчас
   // там же приходят баллы учителя и фото 2 части — перерисовать итог
-  document.addEventListener('tg-progress', () => { if (exam && exam.finished) { record(); if (!$('ex-result').hidden) rerender(); } });
+  document.addEventListener('tg-progress', () => { if (exam && exam.finished) { sendP2(); record(); if (!$('ex-result').hidden) rerender(); } });
 
   // ---- запуск ----
   function start() {
