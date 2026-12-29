@@ -48,10 +48,17 @@
     "kim": 26,
     "date": "2026-12-26 15:15",
     "tg_message_id": 693
+   },
+   {
+    "id": "fipi_AD54A4",
+    "section": "МКТ и термодинамика",
+    "kim": 9,
+    "date": "2026-12-29 15:15",
+    "tg_message_id": 695
    }
   ],
   "skipped": {},
-  "last_section": "Механика",
-  "last_slot": "2026-12-26"
+  "last_section": "МКТ и термодинамика",
+  "last_slot": "2026-12-29"
  }
 }

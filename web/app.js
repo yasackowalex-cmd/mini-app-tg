@@ -234,7 +234,7 @@
       if (!v.trim()) { out.textContent = ''; out.className = 'verdict'; return; }
       if (selfMax(t)) submitP2(el, t, v);
       if (f.classList.contains('p2')) {
-        out.textContent = 'Ответ сдан. Сравните его с решением и поставьте себе балл.';
+        out.textContent = window.tgMine ? 'Ответ сдан, учитель проверит. Решение — ниже.' : 'Ответ сдан. Сравните его с решением и поставьте себе балл.';
         out.className = 'verdict';
         return;
       }
@@ -265,7 +265,8 @@
   // он показывается ученику под задачей.
   const selfMax = t => (isPart2(t) || !t.check || t.check === 'none') ? (pointsOf(t) || 1) : 0;
   const grades = (() => { try { return JSON.parse(localStorage.getItem('grades')) || {}; } catch (e) { return {}; } })();
-  function showGrade(el) { const g = el.querySelector('.grade'); if (g) g.hidden = false; }
+  // ученикам учителя (tgMine) балл за 2 часть ставит учитель: кнопок самооценки нет
+  function showGrade(el) { const g = el.querySelector('.grade'); if (g) g.hidden = !!window.tgMine; }
   const p2Of = t => window.tgP2 && window.tgP2[t.id];
   function markGrade(el, t) {
     const r = p2Of(t), g = r ? r.self : grades[t.id];
@@ -365,7 +366,9 @@
     const box = el.querySelector('.p2ph');
     if (!box) return;
     // сдавать фото можно, когда сервер хранит 2 часть (в Телеграме после входа)
-    box.hidden = !(window.tgApi && window.tgP2 && window.p2Photo);
+    box.hidden = !(window.tgApi && window.tgP2 && window.p2Photo && window.tgMine);
+    const g = el.querySelector('.grade');
+    if (g && window.tgMine) g.hidden = true;
     if (box.hidden) return;
     const r = p2Of(t), ph = (r && r.ph) || [];
     box.querySelector('.p2-ths').innerHTML = window.p2Photo.thumbs(ph, r && r.mk, true);
@@ -385,7 +388,7 @@
     box.className = 'tgrade' + (has(r.teacher) ? ' done' : '');
     const mk = r.mk && (r.ph || []).some(p => r.mk[p[0]] && r.mk[p[0]].length);
     box.textContent = has(r.teacher) ? `Учитель проверил: ${r.teacher} из ${r.max}${mk ? '. Пометки — на фото решения' : ''}`
-      : has(r.self) ? 'Ответ сдан, ждёт проверки учителем' : 'Ответ сдан: поставьте себе балл по решению';
+      : has(r.self) || window.tgMine ? 'Ответ сдан, ждёт проверки учителем' : 'Ответ сдан: поставьте себе балл по решению';
   }
 
   // ---- Подборка: задачи для печати в PDF и для ДЗ ----
