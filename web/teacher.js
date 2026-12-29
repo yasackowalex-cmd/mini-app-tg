@@ -276,6 +276,13 @@
         return false;
       }
       const e = p2Get(sid, task);
+      // задача пробника: сервер поменял итог последнего пробника с ней (examAdjust) — то же здесь, до перезагрузки
+      if (e && /\(пробник\)\s*$/.test(e[1])) {
+        const d = score - (has(e[3]) ? e[3] : has(e[2]) ? e[2] : 0);
+        const ex = data.exams.filter(x => String(x.tg_id) === String(sid) && (x.task_ids || []).includes(task))
+          .sort((a, b) => Date.parse(b.finished_at) - Date.parse(a.finished_at))[0];
+        if (ex && d) { ex.p2 = Math.max(0, Math.min(17, ex.p2 + d)); ex.score = ex.p1 + ex.p2; }
+      }
       if (e) { e[3] = score; if (marks !== undefined) e[7] = marks; }
       (data.logs[sid] || (data.logs[sid] = [])).unshift([task, score === e[4] ? 1 : 0, Math.floor(Date.now() / 1000)]);
       render();
