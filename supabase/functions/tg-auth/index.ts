@@ -25,7 +25,8 @@
 //   action "p2_self", task_id, score — самооценка ученика по решению; "p2_grade" (учитель), tg_id, task_id, score — балл учителя
 //     (он же пишется попыткой ученику: полный балл — верно, иначе неверно). В progress — p2: [[task_id, ответ, свой балл,
 //     балл учителя, максимум]], в teacher — p2: {tg_id: [...]} (без таблицы part2, миграция 008, — null).
-//   action "p2_photo", task_id, max, img (JPEG в base64) — фото решения к задаче 2 части (до 4 на задачу, хранилище part2,
+//   В progress — mine: ученик «свой» (my_students) или учитель: ему фото и проверка учителем, без самооценки.
+//   action "p2_photo" (только «свои»), task_id, max, img (JPEG в base64) — фото решения к задаче 2 части (до 4 на задачу, хранилище part2,
 //     миграция 016); создаёт ответ, если его не было, и снова отдаёт задачу на проверку. Ответ {photos: [[имя, ссылка], ...]}.
 //     С answer (пробник: «… (пробник)») ответ записывается вместе с фото. Балл учителя за задачу пробника меняет итог
 //     последнего пробника ученика с этой задачей (examAdjust). "p2_photo_del", task_id, name — убрать фото. p2_grade принимает и marks — пометки учителя пером {имя фото: [[цвет,
@@ -348,6 +349,14 @@ export function cleanMarks(m: unknown): Record<string, unknown[]> | null | undef
   return Object.keys(out).length ? out : null;
 }
 
+// «Свой» ученик: есть в my_students у какого-нибудь учителя. Им 2 часть проверяет учитель (фото, без самооценки),
+// остальным фото сдавать нельзя. Без таблицы my_students (миграция 006) — все свои, как в кабинете.
+async function isMine(db: any, tg_id: number, isTeacher: boolean): Promise<boolean> {
+  if (isTeacher) return true;
+  const { data, error } = await db.from('my_students').select('tg_id').eq('tg_id', tg_id).limit(1);
+  return !!error || (Array.isArray(data) && data.length > 0);
+}
+
 // Балл учителя за задачу 2 части пробника: последний пробник ученика с этой задачей получает разницу
 // с прежним баллом (самооценкой или прошлым баллом учителя). Сайт ученика при следующей записи пробника
 // тоже берёт балл учителя (web/exam.js), так что итог не откатится.
@@ -457,7 +466,7 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const remind = rm_e ? null : rm?.remind !== false;
     // оформление и награды (миграция 013); без неё ключа skin в ответе нет, и сайт хранит их только в браузере
     const { data: sk, error: sk_e } = await db.from('users').select('skin').eq('tg_id', user.id).maybeSingle();
-    const out: Record<string, unknown> = { ok: true, tasks, log, fav, reveals, p2, ach, nick, exams, remind };
+    const out: Record<string, unknown> = { ok: true, tasks, log, fav, reveals, p2, ach, nick, exams, remind, mine: await isMine(db, user.id, isTeacher) };
     if (!sk_e) out.skin = sk?.skin ?? null;
     return [200, out];
   }
@@ -516,6 +525,8 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const bytes = jpegBytes(body.img);
     if (!task_id || !Number.isInteger(max) || max < 1 || max > 4) return [400, { ok: false, error: 'bad request' }];
     if (!bytes) return [400, { ok: false, error: 'image' }];
+    // фото сдают только ученики учителя (отмечены «своими» или пришли по его ссылке); учителю можно для проверки
+    if (!await isMine(db, user.id, isTeacher)) return [403, { ok: false, error: 'not mine' }];
     const { data: row, error: e1 } = await db.from('part2').select('photos').eq('tg_id', user.id).eq('task_id', task_id).maybeSingle();
     if (e1) return [500, { ok: false, error: 'db' }];
     const old: string[] = Array.isArray(row?.photos) ? row.photos : [];
