@@ -283,13 +283,14 @@
   }
   function leaveNet() { if (net) { net.conn.stop(); net = null; [...curs.keys()].forEach(dropCur); } }
 
-  // ---- имена на курсорах. На доске одного ученика учитель и так знает, кто пишет: имя берём из списка учеников или из названия
-  // доски, оно не покидает браузер учителя. Учеников несколько — каждый подписывается сам: имя хранится в его браузере (cmMe)
-  // и передаётся участникам напрямую вместе с курсором, в базу не пишется ----
+  // ---- имена на курсорах. Главное — имя, которое пришло от ученика: из приложения (tgName) или введённое в браузере (cmMe);
+  // оно идёт участникам напрямую вместе с курсором, в базу не пишется. Имени нет, а ученик на доске один и учитель
+  // привязал её к ученику из кабинета — подставляем его (не покидает браузер учителя), иначе спрашиваем у ученика.
+  // Название доски учитель пишет для себя, на курсор его не ставим ----
   function onlyName() {
     if (!net || net.peers > 1) return '';
     const kids = L.who ? L.who.kids() : [];
-    return kids.length === 1 ? kids[0][1] : !kids.length && L.named ? L.title : '';
+    return kids.length === 1 ? kids[0][1] : '';
   }
   let meMem = '';
   // в приложении — имя из профиля
@@ -309,7 +310,7 @@
       meMem = box.querySelector('input').value.trim();
       try { localStorage.setItem('cmMe', meMem); } catch (x) { /* до закрытия страницы */ }
       box.hidden = true;
-      if (net) net.conn.hello();
+      if (net) net.conn.rename();
     });
   }
 
@@ -345,7 +346,7 @@
       board.appendChild(el);
       curs.set(id, c = { el, color });
     }
-    c.el.querySelector('span').textContent = id === 't' ? 'Учитель' : onlyName() || name || 'Ученик';
+    c.el.querySelector('span').textContent = id === 't' ? 'Учитель' : name || onlyName() || 'Ученик';
     const jump = c.k !== p.k;
     Object.assign(c, { k: p.k, x: p.x, y: p.y });
     c.el.classList.toggle('glide', !jump);
