@@ -121,6 +121,8 @@
     }
     function got(event, p) {
       heard = Date.now();
+      // кто-то вошёл, а у нас есть ещё не сохранённое: с сервера он это не получил и рассылку пропустил — позовём после сохранения
+      if (event === 'hi' && (pending.size || busy)) { quiet = true; plan(300); }
       if (event === 'ops' && Array.isArray(p.ops)) {
         // одну линию изменили оба: прав учитель, поэтому ученик своё неотправленное изменение этой линии отменяет
         const ops = p.ops.filter(op => op && (!pending.has(op.i) || (!o.key && p.from === 't' && pending.delete(op.i))));

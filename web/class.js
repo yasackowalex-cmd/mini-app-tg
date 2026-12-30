@@ -54,6 +54,9 @@
 
   let L = null, tasks = [], theory = [], lastIn = {}, blocks = [], cur = 0, store = null;
   let tool = 'pen', shape = 'arrow', color = COLORS[0];
+  // свой цвет: последний выбранный на цветовом круге (localStorage cmColor)
+  let mine = '#A020F0';
+  try { const c = localStorage.getItem('cmColor'); if (/^#[0-9A-F]{6}$/.test(c)) mine = c; } catch (e) { /* цвет по умолчанию */ }
   const thick = Object.fromEntries(Object.entries(THICK).map(([k, v]) => [k, v[2]]));
   try { const t = JSON.parse(localStorage.getItem('cmThick')) || {}; Object.entries(THICK).forEach(([k, v]) => { if (t[k] >= v[0] && t[k] <= v[1]) thick[k] = t[k]; }); } catch (e) { /* толщина по умолчанию */ }
   let root, board, col, cv, live, cursor, ctx, lctx, V = { x: 0, y: 0, z: 1 }, vw = 0, vh = 0;
@@ -637,8 +640,9 @@
       <div class="cm-p cm-opt">
         <div class="cm-o-sh">${Object.entries(SHAPES).map(([k, v]) => btn(`data-shape="${k}"`, k, v)).join('')}</div>
         <div class="cm-o-sz"><span><i></i></span><input type="range" step="1" aria-label="Толщина линии" title="Толщина линии"></div>
-        <div class="cm-o-col">${COLORS.map((c, i) => `<button class="cm-b cm-col" type="button" data-color="${c}" title="Цвет (${i + 1})"><i style="background:${c}"></i></button>`).join('')}</div>
+        <div class="cm-o-col">${COLORS.map((c, i) => `<button class="cm-b cm-col" type="button" data-color="${c}" title="Цвет (${i + 1})"><i style="background:${c}"></i></button>`).join('')}<button class="cm-b cm-col cm-mycol" type="button" data-c="mycol" title="Свой цвет (6)"><i><u></u></i></button></div>
       </div>
+      <div class="cm-p cm-wheel" hidden><div class="cm-wh" title="Цвет"><i></i><b></b></div><input type="range" min="15" max="100" aria-label="Яркость" title="Яркость"></div>
       <div class="cm-p cm-pages">
         <span class="cm-parts"><button class="cm-b cm-t" type="button" data-part="theory" title="Конспект урока">Теория</button><button class="cm-b cm-t" type="button" data-part="tasks" title="Задачи занятия">Задачи</button></span>
         ${btn('data-c="prev"', 'prev', 'Предыдущая задача (←)')}<button class="cm-b cm-t cm-cnt" type="button" data-c="toc" title="Занятия и уроки этой доски"></button>${btn('data-c="next"', 'next', 'Следующая задача (→)')}
@@ -679,6 +683,7 @@
     const sz = q('.cm-o-sz input');
     sz.addEventListener('input', () => { thick[tool] = +sz.value; ui(); });
     sz.addEventListener('change', () => { sz.blur(); try { localStorage.setItem('cmThick', JSON.stringify(thick)); } catch (e) { /* запомнится до закрытия страницы */ } });   // blur — чтобы дальше работали клавиши
+    wheelInit();
     q('.cm-name').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); });
     document.addEventListener('keydown', onKey);
     document.addEventListener('keyup', e => { if (e.code === 'Space') { space = false; ui(); } });
@@ -1069,6 +1074,7 @@
       if (touches.size === 2) { cancelDrag(); loose(); drag = { pinch: true }; paint(); return; }
     }
     if (drag) return;
+    root.querySelector('.cm-wheel').hidden = true;
     try { live.setPointerCapture(e.pointerId); } catch (err) { /* указатель уже отпущен */ }
     const id = e.pointerId, p = world(e), i = blockAt(p[0], p[1]), b = blocks[i];
     if (tool === 'hand' || space || e.button === 1 || e.button === 2) loose(), drag = { id, pan: scr(e), v: { ...V } };
@@ -1540,6 +1546,9 @@
     on('[data-tool]', d => d.tool === tool);
     on('[data-shape]', d => d.shape === shape);
     on('[data-color]', d => d.color === color);
+    const my = root.querySelector('.cm-mycol');
+    my.setAttribute('aria-pressed', String(!COLORS.includes(color)));
+    my.querySelector('u').style.background = mine;
     if (THICK[tool]) {
       const [a, z] = THICK[tool], inp = root.querySelector('.cm-o-sz input'), dot = root.querySelector('.cm-o-sz i'), d = 3 + thick[tool] * 27 / z;
       inp.min = a; inp.max = z; inp.value = thick[tool];
@@ -1547,7 +1556,7 @@
     }
     on('[data-part]', d => d.part === s.part);
     root.querySelector('.cm-parts').hidden = !theory.length || !tasks.length;
-    root.querySelector('.cm-opt').hidden = !['pen', 'hl', 'shape'].includes(tool);
+    if ((root.querySelector('.cm-opt').hidden = !['pen', 'hl', 'shape'].includes(tool)) || COLORS.includes(color)) root.querySelector('.cm-wheel').hidden = true;
     root.querySelector('.cm-o-sh').hidden = tool !== 'shape';
     c('undo')[0].disabled = !past.length;
     c('redo')[0].disabled = !future.length;
@@ -1590,6 +1599,53 @@
   }
   function setTool(t) { if (drag) return; tool = t; if (t !== 'sel') sel.clear(); curKind = ''; paint(); ui(); }
   function setColor(c) { color = c; if (!['pen', 'hl', 'shape'].includes(tool)) setTool('pen'); else ui(); }
+  // ---- цветовой круг: угол — оттенок, расстояние от центра — насыщенность, ползунок — яркость ----
+  function hsvOf(c) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255), v = Math.max(r, g, b), d = v - Math.min(r, g, b);
+    return { h: !d ? 0 : 60 * (v === r ? ((g - b) / d + 6) % 6 : v === g ? (b - r) / d + 2 : (r - g) / d + 4), s: v ? d / v : 0, v };
+  }
+  function hexOf({ h, s, v }) {
+    const f = n => { const k = (n + h / 60) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))).toString(16).padStart(2, '0'); };
+    return ('#' + f(5) + f(3) + f(1)).toUpperCase();
+  }
+  let hsv = hsvOf(mine);
+  function wheelInit() {
+    const wh = root.querySelector('.cm-wh'), v = root.querySelector('.cm-wheel input');
+    const pick = () => { mine = color = hexOf(hsv); showWheel(); ui(); };
+    const keep = () => { try { localStorage.setItem('cmColor', mine); } catch (e) { /* до закрытия страницы */ } };
+    const at = e => {
+      const r = wh.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
+      hsv.h = (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+      hsv.s = Math.min(1, Math.hypot(x, y) / (r.width / 2));
+      pick();
+    };
+    let held = null;
+    wh.addEventListener('pointerdown', e => {
+      if (e.button) return;
+      e.preventDefault();
+      held = e.pointerId;
+      try { wh.setPointerCapture(held); } catch (err) { /* указатель уже отпущен */ }
+      at(e);
+    });
+    wh.addEventListener('pointermove', e => { if (e.pointerId === held) at(e); });
+    ['pointerup', 'pointercancel'].forEach(t => wh.addEventListener(t, e => { if (e.pointerId === held) { held = null; keep(); } }));
+    v.addEventListener('input', () => { hsv.v = v.value / 100; pick(); });
+    v.addEventListener('change', () => { v.blur(); keep(); });
+  }
+  function showWheel() {
+    const a = hsv.h * Math.PI / 180, b = root.querySelector('.cm-wh b');
+    root.querySelector('.cm-wh i').style.opacity = 1 - hsv.v;
+    b.style.cssText = `left:${50 + 50 * hsv.s * Math.sin(a)}%;top:${50 - 50 * hsv.s * Math.cos(a)}%;background:${mine}`;
+    root.querySelector('.cm-wheel input').value = Math.round(hsv.v * 100);
+  }
+  function toggleWheel() {
+    const w = root.querySelector('.cm-wheel'), show = w.hidden;
+    if (color !== mine) setColor(mine);
+    w.hidden = !show;
+    // на телефоне панель цветов сверху и бывает в две строки: круг — сразу под ней
+    w.style.top = innerWidth <= 700 ? root.querySelector('.cm-opt').getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8 + 'px' : '';
+    if (show) showWheel();
+  }
   function fullscreen() {
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg && tg.initData && tg.requestFullscreen) { tg.isFullscreen ? tg.exitFullscreen() : tg.requestFullscreen(); return; }
@@ -1616,7 +1672,7 @@
     else if (d.dark) setView({ dark: d.dark === '1' });
     else ({
       close, prev: () => go(cur - 1), next: () => go(cur + 1), ans: toggleAns, sol: toggleSol, solx: closeSol, blank: addBlank, unblank: () => removeBlank(b),
-      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, calc: () => window.boardCalc.toggle(root), who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), myname: () => askName(true), noname: () => closeBoxes(), follow: followNow, callall: callAll, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
+      undo: () => step(past, future), redo: () => step(future, past), full: fullscreen, pdf, ref, share: toggleShare, look: toggleLook, mycol: toggleWheel, calc: () => window.boardCalc.toggle(root), who: toggleWho, whook: whoOk, marks: toggleMarks, mkshare: makeShare, copy: () => copyShare(b), unshare: () => unShare(b), myname: () => askName(true), noname: () => closeBoxes(), follow: followNow, callall: callAll, toc: toggleToc, rmitem: () => removeItem(b), fit, zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2),
       clear: () => { if (armed(b, 'Нажмите ещё раз, чтобы стереть все записи у этой задачи. Вернуть можно через Ctrl+Z.')) { sel.clear(); change({ [S().key]: inkOf(S()).filter(st => !canEdit(st)) }); } },
     }[d.c] || (() => {}))();
   }
@@ -1632,14 +1688,14 @@
     const map = {
       ArrowRight: () => go(cur + 1), ArrowLeft: () => go(cur - 1), ArrowDown: () => scroll(0, 120), ArrowUp: () => scroll(0, -120),
       PageDown: () => scroll(0, vh * 0.8), PageUp: () => scroll(0, -vh * 0.8), Home: () => go(0), End: () => go(blocks.length - 1),
-      Escape: () => { if (sel.size) { sel.clear(); paint(); } else if (!document.fullscreenElement) close(); },
+      Escape: () => { const w = root.querySelector('.cm-wheel'); if (!w.hidden) w.hidden = true; else if (sel.size) { sel.clear(); paint(); } else if (!document.fullscreenElement) close(); },
       Delete: deleteSel, Backspace: deleteSel,
       '+': () => zoomBy(1.2), '=': () => zoomBy(1.2), '-': () => zoomBy(1 / 1.2), 0: fit,
     };
     // буквы — по коду клавиши, чтобы работали и в русской раскладке
     const codes = { KeyV: () => setTool('sel'), KeyH: () => setTool('hand'), KeyP: () => setTool('pen'), KeyM: () => setTool('hl'), KeyL: () => setTool('shape'), KeyE: () => setTool('er'),
       KeyA: toggleAns, KeyS: toggleSol, KeyF: fullscreen, KeyN: addBlank, KeyR: ref, KeyK: () => window.boardCalc.toggle(root) };
-    const f = map[k] || codes[e.code] || (/^[1-5]$/.test(k) ? () => setColor(COLORS[+k - 1]) : null);
+    const f = map[k] || codes[e.code] || (/^[1-6]$/.test(k) ? () => setColor(COLORS[+k - 1] || mine) : null);
     if (f) { e.preventDefault(); f(); }
   }
 
