@@ -7,11 +7,19 @@
   // Функция tg-auth в панели Supabase создана с адресом clever-responder.
   const AUTH_URL = 'https://jbvcqegszgggvlbyccwk.supabase.co/functions/v1/clever-responder';
   const BOT = 'physics_is_phun_bot';
+  // Кнопка «Войти» на сайте появится, когда подключена почта (Postbox): тогда WEB_LOGIN = true.
+  // До этого её видит только браузер, где открыт адрес с #weblogin (для проверки; снимается #weblogin=0).
+  const WEB_LOGIN = false;
+  try {
+    if (/#weblogin=0\b/.test(location.hash)) localStorage.removeItem('webLoginTest');
+    else if (/#weblogin\b/.test(location.hash)) localStorage.setItem('webLoginTest', '1');
+  } catch (e) { /* хранилище недоступно */ }
+  const loginOn = () => { try { return WEB_LOGIN || localStorage.getItem('webLoginTest') === '1'; } catch (e) { return WEB_LOGIN; } };
   let tg = window.Telegram && window.Telegram.WebApp;
   const isWeb = !(tg && tg.initData) && !/tgWebAppData/.test(location.hash);
   if (isWeb) {
     tg = webTg();
-    if (!tg) { webLoginUi(); return; }
+    if (!tg) { if (loginOn()) webLoginUi(); return; }
   }
   if (!tg || !tg.initData) return;
   if (!isWeb) document.documentElement.classList.add('in-tg');
