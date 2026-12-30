@@ -78,7 +78,7 @@ async function hmac(key: Uint8Array, msg: string): Promise<Uint8Array> {
 
 const hex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 
-export type TgUser = { id: number; first_name?: string };
+export type TgUser = { id: number; first_name?: string; web?: number };
 
 // Возвращает пользователя, если подпись верна и данные не старше maxAgeSec; иначе null.
 // 7 суток, а не сутки: Телеграм держит свёрнутое мини-приложение с данными входа от момента открытия,
@@ -89,7 +89,12 @@ export async function verifyInitData(initData: string, botToken: string, maxAgeS
   if (!hash) return null;
   params.delete('hash');
   const dataCheck = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
-  const secret = await hmac(enc.encode('WebAppData'), botToken);
+  // вход на сайт вне Телеграма (web — время первого входа): своя подпись, живёт 30 суток от последнего
+  // продления и не дольше WEB_MAX от первого входа
+  const web = params.has('web') ? Number(params.get('web')) : 0;
+  if (params.has('web') && !(web > 0 && now - web <= WEB_MAX)) return null;
+  if (web) maxAgeSec = WEB_AGE;
+  const secret = await hmac(enc.encode(web ? 'WebSite' : 'WebAppData'), botToken);
   const expected = hex(await hmac(secret, dataCheck));
   // сравнение без раннего выхода
   if (expected.length !== hash.length) return null;
@@ -100,10 +105,50 @@ export async function verifyInitData(initData: string, botToken: string, maxAgeS
   if (!authDate || now - authDate > maxAgeSec) return null;
   try {
     const user = JSON.parse(params.get('user') || 'null');
+    if (user && web) user.web = web;
     return user && typeof user.id === 'number' ? user : null;
   } catch {
     return null;
   }
+}
+
+// ---- Вход на сайт вне Телеграма ----
+// Сайт открывает бота ссылкой t.me/<бот>?start=login_<nonce> (nonce — 32 случайных hex-знака, знает только этот браузер).
+// Бот записывает nonce с id ученика и присылает ему код из 4 цифр; ученик вводит код на сайте (запрос {"web": "claim"}),
+// и сайт получает данные входа того же вида, что initData Телеграма (user, auth_date, web, hash), только с подписью
+// ключом WebSite. Ими сайт ходит в функцию как из Телеграма, поэтому весь прогресс ученика остаётся при нём.
+// Код нужен, чтобы чужая ссылка login_… не впустила постороннего в аккаунт ученика: код приходит только ученику.
+export const WEB_AGE = 30 * 86400, WEB_MAX = 120 * 86400, WEB_CODE_TTL = 600, WEB_TRIES = 5;
+export async function webToken(user: { id: number; first_name?: string }, first: number, botToken: string, now = Math.floor(Date.now() / 1000)): Promise<string> {
+  const u = JSON.stringify({ id: user.id, first_name: String(user.first_name ?? '').slice(0, 64) });
+  const params = new URLSearchParams({ user: u, auth_date: String(now), web: String(first) });
+  const dataCheck = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+  params.set('hash', hex(await hmac(await hmac(enc.encode('WebSite'), botToken), dataCheck)));
+  return params.toString();
+}
+const sha = async (s: string) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s))));
+// /start login_<nonce> от ученика: запомнить и прислать код. Первая запись побеждает: чужой nonce не перехватить.
+export async function webLoginStart(nonce: string, from: { id: number; first_name?: string }, db: any): Promise<string | null> {
+  const old = new Date(Date.now() - 3600e3).toISOString();
+  await db.from('web_logins').delete().lt('created_at', old);
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+  const { error } = await db.from('web_logins').insert({ id: await sha(nonce), tg_id: from.id, first_name: String(from.first_name ?? '').slice(0, 64), code });
+  return error ? null : code;
+}
+// Сайт меняет nonce и код на данные входа. Ответ: [200, {ok, token}] или [200, {ok: false, error: pending | expired | tries | code}].
+export async function webClaim(body: any, db: any, botToken: string, now = Date.now()): Promise<[number, unknown]> {
+  const nonce = String(body?.nonce || ''), code = String(body?.code || '').replace(/\D/g, '');
+  if (!/^[a-f0-9]{32}$/.test(nonce) || !botToken) return [400, { ok: false, error: 'bad request' }];
+  const id = await sha(nonce);
+  const { data: row, error } = await db.from('web_logins').select('tg_id, first_name, code, tries, created_at').eq('id', id).maybeSingle();
+  if (error) return [500, { ok: false, error: 'db' }];
+  if (!row) return [200, { ok: false, error: 'pending' }];
+  if (now - Date.parse(row.created_at) > WEB_CODE_TTL * 1000) { await db.from('web_logins').delete().eq('id', id); return [200, { ok: false, error: 'expired' }]; }
+  if (row.tries >= WEB_TRIES) return [200, { ok: false, error: 'tries' }];
+  if (!code || code !== row.code) { await db.from('web_logins').update({ tries: row.tries + 1 }).eq('id', id); return [200, { ok: false, error: 'code' }]; }
+  await db.from('web_logins').delete().eq('id', id);
+  const t = Math.floor(now / 1000);
+  return [200, { ok: true, token: await webToken({ id: Number(row.tg_id), first_name: row.first_name }, t, botToken, t) }];
 }
 
 const ORIGIN = 'https://yasackowalex-cmd.github.io';
@@ -393,6 +438,12 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     const { data: prof, error: perr } = await db.from('users').select('last_name, grade').eq('tg_id', user.id).maybeSingle();
     const profile = perr ? null : { last_name: prof?.last_name ?? '', grade: prof?.grade ?? '' };
     return [200, { ok: true, user: { id: user.id, first_name: user.first_name ?? '' }, profile, teacher: isTeacher }];
+  }
+
+  // продление входа на сайт: те же данные с новым auth_date (первый вход прежний — через WEB_MAX войти заново)
+  if (action === 'web_refresh') {
+    if (!user.web || !secret) return [400, { ok: false, error: 'bad request' }];
+    return [200, { ok: true, token: await webToken(user, user.web, secret) }];
   }
 
   if (action === 'profile') {
@@ -1109,11 +1160,18 @@ export const WELCOME = (name?: string) => `Привет${name ? ', ' + name : ''
 Нажмите «Открыть приложение» ниже или кнопку меню рядом с полем ввода.
 Бот будет присылать новые ДЗ и напоминать о серии.`;
 // Ответ на сообщение боту: на /start (и любое другое сообщение в личке) — приветствие с кнопкой приложения.
-export async function onUpdate(upd: any, send: Send): Promise<boolean> {
+export async function onUpdate(upd: any, send: Send, db?: any): Promise<boolean> {
   const m = upd?.message;
   if (!m || m.chat?.type !== 'private' || !m.from?.id) return false;
   const text = String(m.text || '');
   if (!text.startsWith('/start') && !text.startsWith('/help')) return false;
+  const wl = text.match(/^\/start login_([a-f0-9]{32})$/);
+  if (wl && db) {
+    const code = await webLoginStart(wl[1], m.from, db);
+    return send(Number(m.chat.id), code
+      ? `Код для входа на сайт: ${code}\n\nВведите его на сайте. Код действует 10 минут. Никому его не сообщайте: с ним входят в ваш аккаунт.`
+      : 'Не получилось начать вход. Нажмите «Войти» на сайте ещё раз.', { text: 'Открыть приложение', web_app: { url: APP_URL } });
+  }
   return send(Number(m.chat.id), WELCOME(m.from.first_name), { text: 'Открыть приложение', web_app: { url: APP_URL } });
 }
 // Вебхук ставится сам: при запуске напоминаний и при открытии кабинета учителем (раз на экземпляр функции).
@@ -1157,7 +1215,10 @@ if (D) D.serve(async (req: Request) => {
   const hook = req.headers.get('x-telegram-bot-api-secret-token');
   if (hook) {
     const token = D.env.get('BOT_TOKEN') ?? '';
-    if (token && hook === await hookSecret(token)) await onUpdate(body, botSend(token));
+    if (token && hook === await hookSecret(token)) {
+      const { createClient } = await import('npm:@supabase/supabase-js@2');
+      await onUpdate(body, botSend(token), createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_SERVICE_ROLE_KEY')!));
+    }
     return new Response('ok');
   }
   // расписание в базе (напоминания о серии): вместо initData — секрет CRON_SECRET
@@ -1173,6 +1234,13 @@ if (D) D.serve(async (req: Request) => {
     const webhook = await ensureWebhook(token);
     const [status, res] = await remind(db, teachers, send);
     return json({ ...(res as object), webhook }, status);
+  }
+  // вход на сайт: код из бота меняется на данные входа
+  if (body?.web === 'claim') {
+    const { createClient } = await import('npm:@supabase/supabase-js@2');
+    const db = createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    const [status, res] = await webClaim(body, db, D.env.get('BOT_TOKEN') ?? '');
+    return json(res, status);
   }
   // общая доска: ученик открывает её по ссылке в любом браузере, поэтому без initData
   if (body?.board) {
