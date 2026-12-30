@@ -1,12 +1,19 @@
 // Запуск внутри Telegram Mini App: сообщить Телеграму, что страница готова,
 // развернуть на весь экран, покрасить шапку в цвет бренда и поздороваться по имени.
-// В обычном браузере initData пустой, и файл ничего не делает.
+// В обычном браузере — вход на сайт через бота: бот присылает код, сайт меняет его на данные входа
+// того же вида, что initData Телеграма (localStorage webAuth), и дальше всё работает как в Телеграме.
 (function () {
   // Функция tg-auth в панели Supabase создана с адресом clever-responder.
   const AUTH_URL = 'https://jbvcqegszgggvlbyccwk.supabase.co/functions/v1/clever-responder';
-  const tg = window.Telegram && window.Telegram.WebApp;
+  const BOT = 'physics_is_phun_bot';
+  let tg = window.Telegram && window.Telegram.WebApp;
+  const isWeb = !(tg && tg.initData) && !/tgWebAppData/.test(location.hash);
+  if (isWeb) {
+    tg = webTg();
+    if (!tg) { webLoginUi(); return; }
+  }
   if (!tg || !tg.initData) return;
-  document.documentElement.classList.add('in-tg');
+  if (!isWeb) document.documentElement.classList.add('in-tg');
   tg.ready();
   tg.expand();
   // ссылка учителя на урок (t.me/<бот>?startapp=l_3-1-7_<код>, урок ОГЭ — l_oge-1-1-2_<код>) сразу открывает урок
@@ -29,6 +36,15 @@
   const el = document.getElementById('hello');
   if (user && user.first_name && el) {
     el.textContent = `Привет, ${user.first_name}!`;
+    el.hidden = false;
+  }
+  if (isWeb && el) {
+    const out = document.createElement('button');
+    out.type = 'button';
+    out.className = 'web-out';
+    out.textContent = 'Выйти';
+    out.onclick = webLogout;
+    el.appendChild(out);
     el.hidden = false;
   }
   // Запрос к серверу: каждый раз с initData, сервер проверяет подпись. Ответ или null.
@@ -85,6 +101,13 @@
   }
   function staleNote() {
     if (!el) return;
+    if (isWeb) {
+      el.innerHTML = 'Вход на сайт устарел, ответы пока хранятся в браузере. <button type="button" class="btn">Войти снова</button>';
+      el.classList.add('login-fail');
+      el.hidden = false;
+      el.querySelector('button').onclick = webLogout;
+      return;
+    }
     el.innerHTML = 'Ответы сейчас не сохраняются: приложение открыто слишком давно. Закройте его полностью и откройте снова из бота, ответы не пропадут и сохранятся при следующем входе. <button type="button" class="btn">Закрыть приложение</button>';
     el.classList.add('login-fail');
     el.hidden = false;
@@ -135,6 +158,7 @@
     .then(r => r.json().catch(() => ({})).then(b => (r.ok && b && b.ok ? b : { fail: (b && b.error) || 'http ' + r.status })))
     .catch(() => ({ fail: 'network' }));
   function loginFailed(code) {
+    if (isWeb && code === 'unauthorized') { webLogout(); return; }
     if (!el) return;
     const age = Math.round(Date.now() / 1000 - Number((tg.initDataUnsafe || {}).auth_date || 0));
     const why = code === 'unauthorized'
@@ -184,6 +208,12 @@
       window.tgName = [res.profile.last_name, res.profile.first_name || (user && user.first_name)].filter(Boolean).join(' ').slice(0, 30);
       document.dispatchEvent(new CustomEvent('tg-name'));
     }
+    // вход на сайт продлеваем раз в сутки (живёт 30 суток от продления; права учителя — по входу не старше суток)
+    if (isWeb && Date.now() / 1000 - Number(tg.initDataUnsafe.auth_date) > 43200) api('web_refresh').then(r => {
+      if (!r || !r.token) return;
+      tg.initData = r.token;
+      try { localStorage.setItem('webAuth', r.token); } catch (e) { /* хранилище недоступно */ }
+    });
     if (res.profile && !res.profile.last_name) askProfile();
     else askWrite();
     if (res.profile && ogeByGrade(res.profile.grade)) return null;
@@ -293,5 +323,75 @@
         askWrite();
       });
     });
+  }
+
+  // ---- Вход на сайт вне Телеграма ----
+  function webTg() {
+    let tok = '';
+    try { tok = localStorage.getItem('webAuth') || ''; } catch (e) { return null; }
+    const p = new URLSearchParams(tok);
+    let user = null;
+    try { user = JSON.parse(p.get('user') || 'null'); } catch (e) { /* испорчено */ }
+    if (!user || !user.id || !p.get('hash')) return null;
+    return { initData: tok, initDataUnsafe: { user, auth_date: p.get('auth_date') }, platform: 'web', version: '',
+      ready() {}, expand() {}, close: webLogout };
+  }
+  function webLogout() {
+    try { localStorage.removeItem('webAuth'); } catch (e) { /* хранилище недоступно */ }
+    location.reload();
+  }
+  // nonce знает только этот браузер; держим 10 минут, чтобы код из бота подошёл и после перезагрузки страницы
+  function webNonce(fresh) {
+    try {
+      const v = JSON.parse(localStorage.getItem('webNonce') || 'null');
+      if (!fresh && v && Date.now() - v.t < 540e3 && /^[a-f0-9]{32}$/.test(v.n)) return v.n;
+    } catch (e) { /* испорчено */ }
+    const n = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('webNonce', JSON.stringify({ n, t: Date.now() })); } catch (e) { /* хранилище недоступно */ }
+    return n;
+  }
+  function webLoginUi() {
+    const hello = document.getElementById('hello'), main = document.querySelector('main');
+    if (!hello || !main) return;
+    hello.innerHTML = '<button type="button" class="web-in">Войти</button>';
+    hello.hidden = false;
+    let f = null;
+    hello.querySelector('button').onclick = () => {
+      if (f) { f.hidden = !f.hidden; return; }
+      f = document.createElement('form');
+      f.className = 'profile web-login';
+      f.innerHTML = `<h2>Вход</h2>
+        <p class="muted">Откройте бота, нажмите «Запустить» и введите код, который он пришлёт.</p>
+        <div class="row"><a class="btn" target="_blank" rel="noopener">Открыть бота</a>
+        <label>Код <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" required></label></div>
+        <button name="go" class="btn solid" type="submit">Войти</button><span class="msg"></span>`;
+      const a = f.querySelector('a'), msg = f.querySelector('.msg');
+      const link = fresh => { a.href = `https://t.me/${BOT}?start=login_${webNonce(fresh)}`; };
+      link(false);
+      a.addEventListener('click', () => { msg.textContent = ''; });
+      f.addEventListener('submit', e => {
+        e.preventDefault();
+        const nonce = webNonce(false), code = f.elements.code.value.trim();
+        f.elements.go.disabled = true;
+        msg.textContent = '';
+        fetch(AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ web: 'claim', nonce, code }) })
+          .then(r => r.json()).catch(() => ({ error: 'network' })).then(r => {
+            f.elements.go.disabled = false;
+            if (r && r.ok && r.token) {
+              try { localStorage.setItem('webAuth', r.token); localStorage.removeItem('webNonce'); } catch (e) { msg.textContent = 'Браузер не даёт сохранить вход.'; return; }
+              location.reload();
+              return;
+            }
+            const err = r && r.error;
+            if (err === 'expired' || err === 'tries') link(true);
+            msg.textContent = err === 'pending' ? 'Сначала откройте бота и нажмите «Запустить».'
+              : err === 'code' ? 'Неверный код.'
+              : err === 'expired' || err === 'tries' ? 'Код устарел. Откройте бота ещё раз.'
+              : 'Нет связи с сервером, попробуйте ещё раз.';
+          });
+      });
+      main.prepend(f);
+      f.elements.code.focus();
+    };
   }
 })();
