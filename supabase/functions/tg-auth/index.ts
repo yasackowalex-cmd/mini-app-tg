@@ -112,13 +112,17 @@ export async function verifyInitData(initData: string, botToken: string, maxAgeS
   }
 }
 
-// ---- Вход на сайт вне Телеграма ----
-// Сайт открывает бота ссылкой t.me/<бот>?start=login_<nonce> (nonce — 32 случайных hex-знака, знает только этот браузер).
-// Бот записывает nonce с id ученика и присылает ему код из 4 цифр; ученик вводит код на сайте (запрос {"web": "claim"}),
-// и сайт получает данные входа того же вида, что initData Телеграма (user, auth_date, web, hash), только с подписью
-// ключом WebSite. Ими сайт ходит в функцию как из Телеграма, поэтому весь прогресс ученика остаётся при нём.
-// Код нужен, чтобы чужая ссылка login_… не впустила постороннего в аккаунт ученика: код приходит только ученику.
-export const WEB_AGE = 30 * 86400, WEB_MAX = 120 * 86400, WEB_CODE_TTL = 600, WEB_TRIES = 5, WEB_PER_HOUR = 5;
+// ---- Вход на сайт по почте и привязка Телеграма ----
+// Вход: сайт шлёт {"web": "email_start", email} — сервер пишет на почту код из 6 цифр и отдаёт браузеру nonce;
+// {"web": "email_claim", nonce, code} — сервер меняет их на данные входа того же вида, что initData Телеграма
+// (user, auth_date, web, hash), только с подписью ключом WebSite. Ими сайт ходит в функцию как из Телеграма.
+// Аккаунт сайта — строка web_accounts (миграция 019): почта и id. Пока Телеграм не привязан, id отрицательный.
+// Привязка: сайт открывает бота ссылкой t.me/<бот>?start=link_<nonce> (nonce знает только этот браузер), бот
+// пишет его с id Телеграма и кодом из 4 цифр в web_logins (миграция 018) и присылает код в Телеграм; сайт шлёт
+// действие tg_link с nonce и кодом — всё сделанное на сайте переносится на id Телеграма (link_account),
+// и дальше аккаунт сайта — это ученик из Телеграма со всем его прогрессом, ДЗ и звёздами.
+// Код из бота нужен, чтобы нельзя было привязать чужой Телеграм: код приходит только его владельцу.
+export const WEB_AGE = 30 * 86400, WEB_MAX = 120 * 86400, WEB_CODE_TTL = 600, WEB_TRIES = 5, WEB_PER_HOUR = 5, MAIL_PER_HOUR = 300;
 export async function webToken(user: { id: number; first_name?: string }, first: number, botToken: string, now = Math.floor(Date.now() / 1000)): Promise<string> {
   const u = JSON.stringify({ id: user.id, first_name: String(user.first_name ?? '').slice(0, 64) });
   const params = new URLSearchParams({ user: u, auth_date: String(now), web: String(first) });
@@ -127,22 +131,82 @@ export async function webToken(user: { id: number; first_name?: string }, first:
   return params.toString();
 }
 const sha = async (s: string) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s))));
-// /start login_<nonce> от ученика: запомнить и прислать код. Первая запись побеждает: чужой nonce не перехватить.
+const randHex = (n: number) => hex(crypto.getRandomValues(new Uint8Array(n)));
+const digits = (n: number) => String(crypto.getRandomValues(new Uint32Array(1))[0] % 10 ** n).padStart(n, '0');
+// /start link_<nonce> от ученика: запомнить и прислать код. Первая запись побеждает: чужой nonce не перехватить.
 export async function webLoginStart(nonce: string, from: { id: number; first_name?: string }, db: any): Promise<string | null> {
   const old = new Date(Date.now() - 3600e3).toISOString();
   await db.from('web_logins').delete().lt('created_at', old);
-  // не больше WEB_PER_HOUR начатых входов в час на ученика: иначе ссылками можно засыпать его кодами
+  // не больше WEB_PER_HOUR начатых привязок в час на ученика: иначе ссылками можно засыпать его кодами
   const { count, error: cerr } = await db.from('web_logins').select('id', { count: 'exact', head: true }).eq('tg_id', from.id);
   if (cerr) return null;
   if ((count ?? 0) >= WEB_PER_HOUR) return 'limit';
-  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+  const code = digits(4);
   const { error } = await db.from('web_logins').insert({ id: await sha(nonce), tg_id: from.id, first_name: String(from.first_name ?? '').slice(0, 64), code });
   return error ? null : code;
 }
-// Сайт меняет nonce и код на данные входа. Ответ: [200, {ok, token}] или [200, {ok: false, error: pending | expired | tries | code}].
-export async function webClaim(body: any, db: any, botToken: string, now = Date.now()): Promise<[number, unknown]> {
+export const cleanEmail = (e: unknown): string | null => {
+  const s = String(e ?? '').trim().toLowerCase();
+  return s.length <= 100 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) ? s : null;
+};
+export type Mail = (to: string, subject: string, text: string) => Promise<boolean>;
+// Письмо с кодом входа. Ответ: {ok, nonce} или {ok: false, error: bad email | limit | busy | mail}.
+export async function emailStart(body: any, db: any, mail: Mail): Promise<[number, unknown]> {
+  const email = cleanEmail(body?.email);
+  if (!email) return [400, { ok: false, error: 'bad email' }];
+  const hourAgo = new Date(Date.now() - 3600e3).toISOString();
+  await db.from('email_codes').delete().lt('created_at', hourAgo);
+  const { count: mine, error: e1 } = await db.from('email_codes').select('id', { count: 'exact', head: true }).eq('email', email);
+  if (e1) return [500, { ok: false, error: 'db' }];
+  if ((mine ?? 0) >= WEB_PER_HOUR) return [429, { ok: false, error: 'limit' }];
+  // общий предел писем в час: защита от рассылки по чужим адресам за счёт учителя
+  const { count: all, error: e2 } = await db.from('email_codes').select('id', { count: 'exact', head: true });
+  if (e2) return [500, { ok: false, error: 'db' }];
+  if ((all ?? 0) >= MAIL_PER_HOUR) return [429, { ok: false, error: 'busy' }];
+  const nonce = randHex(16), code = digits(6), id = await sha(nonce);
+  const { error } = await db.from('email_codes').insert({ id, email, code: await sha(code) });
+  if (error) return [500, { ok: false, error: 'db' }];
+  const sent = await mail(email, `Код входа: ${code}`,
+    `Код для входа на сайт «Саня дай сотку»: ${code}\n\nОн действует 10 минут. Если вы не входили на сайт, просто удалите это письмо.`);
+  if (!sent) { await db.from('email_codes').delete().eq('id', id); return [502, { ok: false, error: 'mail' }]; }
+  return [200, { ok: true, nonce }];
+}
+// Код из письма → данные входа. Новый адрес — новый аккаунт с отрицательным id.
+export async function emailClaim(body: any, db: any, botToken: string, now = Date.now()): Promise<[number, unknown]> {
   const nonce = String(body?.nonce || ''), code = String(body?.code || '').replace(/\D/g, '');
   if (!/^[a-f0-9]{32}$/.test(nonce) || !botToken) return [400, { ok: false, error: 'bad request' }];
+  const id = await sha(nonce);
+  const { data: row, error } = await db.from('email_codes').select('email, code, tries, created_at').eq('id', id).maybeSingle();
+  if (error) return [500, { ok: false, error: 'db' }];
+  if (!row || now - Date.parse(row.created_at) > WEB_CODE_TTL * 1000) return [200, { ok: false, error: 'expired' }];
+  if (row.tries >= WEB_TRIES) return [200, { ok: false, error: 'tries' }];
+  if (code.length !== 6 || await sha(code) !== row.code) { await db.from('email_codes').update({ tries: row.tries + 1 }).eq('id', id); return [200, { ok: false, error: 'code' }]; }
+  await db.from('email_codes').delete().eq('id', id);
+  let { data: acc, error: aerr } = await db.from('web_accounts').select('uid').eq('email', row.email).maybeSingle();
+  if (aerr) return [500, { ok: false, error: 'db' }];
+  if (!acc) {
+    const { data: uid, error: uerr } = await db.rpc('web_uid');
+    if (uerr || !uid) return [500, { ok: false, error: 'db' }];
+    const { error: ierr } = await db.from('web_accounts').insert({ email: row.email, uid });
+    // одновременный первый вход с того же адреса: берём уже созданный аккаунт
+    if (ierr) ({ data: acc } = await db.from('web_accounts').select('uid').eq('email', row.email).maybeSingle());
+    else acc = { uid };
+    if (!acc) return [500, { ok: false, error: 'db' }];
+  }
+  const t = Math.floor(now / 1000);
+  let first_name = '';
+  if (Number(acc.uid) > 0) {
+    const { data: u } = await db.from('users').select('first_name').eq('tg_id', acc.uid).maybeSingle();
+    first_name = u?.first_name ?? '';
+  }
+  return [200, { ok: true, token: await webToken({ id: Number(acc.uid), first_name }, t, botToken, t), linked: Number(acc.uid) > 0 }];
+}
+// Привязка Телеграма к аккаунту сайта (route, действие tg_link).
+export async function tgLink(body: any, user: TgUser, db: any, botToken: string, now = Date.now()): Promise<[number, unknown]> {
+  if (!user.web || !botToken) return [400, { ok: false, error: 'bad request' }];
+  if (user.id > 0) return [200, { ok: false, error: 'linked' }];
+  const nonce = String(body?.nonce || ''), code = String(body?.code || '').replace(/\D/g, '');
+  if (!/^[a-f0-9]{32}$/.test(nonce)) return [400, { ok: false, error: 'bad request' }];
   const id = await sha(nonce);
   const { data: row, error } = await db.from('web_logins').select('tg_id, first_name, code, tries, created_at').eq('id', id).maybeSingle();
   if (error) return [500, { ok: false, error: 'db' }];
@@ -151,9 +215,33 @@ export async function webClaim(body: any, db: any, botToken: string, now = Date.
   if (row.tries >= WEB_TRIES) return [200, { ok: false, error: 'tries' }];
   if (!code || code !== row.code) { await db.from('web_logins').update({ tries: row.tries + 1 }).eq('id', id); return [200, { ok: false, error: 'code' }]; }
   await db.from('web_logins').delete().eq('id', id);
-  const t = Math.floor(now / 1000);
-  return [200, { ok: true, token: await webToken({ id: Number(row.tg_id), first_name: row.first_name }, t, botToken, t) }];
+  const tg = Number(row.tg_id);
+  // этот Телеграм уже привязан к другой почте — второй аккаунт сайта к нему не привязываем
+  const { data: other, error: oerr } = await db.from('web_accounts').select('email').eq('uid', tg).maybeSingle();
+  if (oerr) return [500, { ok: false, error: 'db' }];
+  if (other) return [200, { ok: false, error: 'taken' }];
+  const { error: lerr } = await db.rpc('link_account', { p_from: user.id, p_to: tg });
+  if (lerr) return [500, { ok: false, error: 'db' }];
+  const { data: u } = await db.from('users').select('first_name').eq('tg_id', tg).maybeSingle();
+  return [200, { ok: true, token: await webToken({ id: tg, first_name: u?.first_name || row.first_name }, user.web, botToken) }];
 }
+// Письмо через Yandex Cloud Postbox (API, совместимый с Amazon SES v2; подпись — статический ключ сервисного
+// аккаунта с ролью postbox.sender). Секреты: POSTBOX_KEY_ID, POSTBOX_SECRET, MAIL_FROM (подтверждённый адрес).
+export const postboxMail = (keyId: string, secret: string, from: string): Mail => async (to, subject, text) => {
+  if (!keyId || !secret || !from) return false;
+  try {
+    const { AwsClient } = await import('npm:aws4fetch@1');
+    const aws = new AwsClient({ accessKeyId: keyId, secretAccessKey: secret, service: 'ses', region: 'ru-central1' });
+    const r = await aws.fetch('https://postbox.cloud.yandex.net/v2/email/outbound-emails', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ FromEmailAddress: from, Destination: { ToAddresses: [to] },
+        Content: { Simple: { Subject: { Data: subject, Charset: 'UTF-8' }, Body: { Text: { Data: text, Charset: 'UTF-8' } } } } }),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+};
 
 const ORIGIN = 'https://yasackowalex-cmd.github.io';
 const cors = {
@@ -439,9 +527,15 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     if (error) return [500, { ok: false, error: 'db' }];
     // Фамилия и класс — анкета ученика для учителя. Если столбцов ещё нет (миграция 002 не выполнена),
     // profile: null, и сайт анкету не показывает.
-    const { data: prof, error: perr } = await db.from('users').select('last_name, grade').eq('tg_id', user.id).maybeSingle();
-    const profile = perr ? null : { last_name: prof?.last_name ?? '', grade: prof?.grade ?? '' };
-    return [200, { ok: true, user: { id: user.id, first_name: user.first_name ?? '' }, profile, teacher: isTeacher }];
+    const { data: prof, error: perr } = await db.from('users').select('first_name, last_name, grade').eq('tg_id', user.id).maybeSingle();
+    const profile = perr ? null : { first_name: prof?.first_name ?? '', last_name: prof?.last_name ?? '', grade: prof?.grade ?? '' };
+    // на сайте (user.web) — почта аккаунта, чтобы показать её в шапке
+    let email = '';
+    if (user.web) {
+      const { data: acc } = await db.from('web_accounts').select('email').eq('uid', user.id).maybeSingle();
+      email = acc?.email ?? '';
+    }
+    return [200, { ok: true, user: { id: user.id, first_name: user.first_name ?? '' }, profile, teacher: isTeacher, ...(user.web ? { email } : {}) }];
   }
 
   // продление входа на сайт: те же данные с новым auth_date (первый вход прежний — через WEB_MAX войти заново)
@@ -449,12 +543,16 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     if (!user.web || !secret) return [400, { ok: false, error: 'bad request' }];
     return [200, { ok: true, token: await webToken(user, user.web, secret) }];
   }
+  if (action === 'tg_link') return tgLink(body, user, db, secret);
 
   if (action === 'profile') {
     const last_name = String(body.last_name ?? '').trim().replace(/\s+/g, ' ');
     const grade = String(body.grade ?? '').trim().replace(/\s+/g, '').toUpperCase();
     if (!last_name || last_name.length > 50 || !grade || grade.length > 10) return [400, { ok: false, error: 'bad request' }];
-    const { error } = await db.from('users').update({ last_name, grade }).eq('tg_id', user.id);
+    // имя спрашивает только сайт (у аккаунта без Телеграма его нет)
+    const first_name = String(body.first_name ?? '').trim().replace(/\s+/g, ' ');
+    if (first_name.length > 50) return [400, { ok: false, error: 'bad request' }];
+    const { error } = await db.from('users').update({ last_name, grade, ...(first_name ? { first_name } : {}) }).eq('tg_id', user.id);
     if (error) return [500, { ok: false, error: 'db' }];
     return [200, { ok: true, profile: { last_name, grade } }];
   }
@@ -581,6 +679,8 @@ export async function route(body: any, user: TgUser, db: any, teachers: number[]
     if (!task_id || !Number.isInteger(max) || max < 1 || max > 4) return [400, { ok: false, error: 'bad request' }];
     if (!bytes) return [400, { ok: false, error: 'image' }];
     // фото сдают только ученики учителя (отмечены «своими» или пришли по его ссылке); учителю можно для проверки
+    // фото лежат по пути <tg_id>/…: у аккаунта сайта без Телеграма id сменится при привязке
+    if (user.id < 0) return [403, { ok: false, error: 'link tg' }];
     if (!await isMine(db, user.id, isTeacher)) return [403, { ok: false, error: 'not mine' }];
     const { data: row, error: e1 } = await db.from('part2').select('photos').eq('tg_id', user.id).eq('task_id', task_id).maybeSingle();
     if (e1) return [500, { ok: false, error: 'db' }];
@@ -1169,13 +1269,13 @@ export async function onUpdate(upd: any, send: Send, db?: any): Promise<boolean>
   if (!m || m.chat?.type !== 'private' || !m.from?.id) return false;
   const text = String(m.text || '');
   if (!text.startsWith('/start') && !text.startsWith('/help')) return false;
-  const wl = text.match(/^\/start login_([a-f0-9]{32})$/);
+  const wl = text.match(/^\/start link_([a-f0-9]{32})$/);
   if (wl && db) {
     const code = await webLoginStart(wl[1], m.from, db);
-    return send(Number(m.chat.id), code === 'limit' ? 'Слишком много попыток входа. Попробуйте через час.'
+    return send(Number(m.chat.id), code === 'limit' ? 'Слишком много попыток привязки. Попробуйте через час.'
       : code
-      ? `Код для входа на сайт: ${code}\n\nВведите его на сайте, где вы сами нажали «Войти». Код действует 10 минут. Никому его не сообщайте, даже учителю: с ним входят в ваш аккаунт.`
-      : 'Не получилось начать вход. Нажмите «Войти» на сайте ещё раз.', { text: 'Открыть приложение', web_app: { url: APP_URL } });
+      ? `Код для привязки Телеграма к сайту: ${code}\n\nВведите его на сайте, где вы сами нажали «Привязать Телеграм». Код действует 10 минут. Никому его не сообщайте, даже учителю: с ним ваш прогресс переходит в чужой аккаунт.`
+      : 'Не получилось начать привязку. Нажмите «Привязать Телеграм» на сайте ещё раз.', { text: 'Открыть приложение', web_app: { url: APP_URL } });
   }
   return send(Number(m.chat.id), WELCOME(m.from.first_name), { text: 'Открыть приложение', web_app: { url: APP_URL } });
 }
@@ -1240,11 +1340,13 @@ if (D) D.serve(async (req: Request) => {
     const [status, res] = await remind(db, teachers, send);
     return json({ ...(res as object), webhook }, status);
   }
-  // вход на сайт: код из бота меняется на данные входа
-  if (body?.web === 'claim') {
+  // вход на сайт по почте: письмо с кодом, потом код меняется на данные входа
+  if (body?.web === 'email_start' || body?.web === 'email_claim') {
     const { createClient } = await import('npm:@supabase/supabase-js@2');
     const db = createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    const [status, res] = await webClaim(body, db, D.env.get('BOT_TOKEN') ?? '');
+    const [status, res] = body.web === 'email_start'
+      ? await emailStart(body, db, postboxMail(D.env.get('POSTBOX_KEY_ID') ?? '', D.env.get('POSTBOX_SECRET') ?? '', D.env.get('MAIL_FROM') ?? ''))
+      : await emailClaim(body, db, D.env.get('BOT_TOKEN') ?? '');
     return json(res, status);
   }
   // общая доска: ученик открывает её по ссылке в любом браузере, поэтому без initData

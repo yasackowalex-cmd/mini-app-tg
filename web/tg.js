@@ -1,7 +1,8 @@
 // Запуск внутри Telegram Mini App: сообщить Телеграму, что страница готова,
 // развернуть на весь экран, покрасить шапку в цвет бренда и поздороваться по имени.
-// В обычном браузере — вход на сайт через бота: бот присылает код, сайт меняет его на данные входа
-// того же вида, что initData Телеграма (localStorage webAuth), и дальше всё работает как в Телеграме.
+// В обычном браузере — вход на сайт по почте (код в письме); сервер отдаёт данные входа того же вида,
+// что initData Телеграма (localStorage webAuth), и дальше всё работает как в Телеграме. Аккаунт без
+// Телеграма (id < 0) можно привязать к Телеграму кодом из бота — прогресс из Телеграма переходит на сайт.
 (function () {
   // Функция tg-auth в панели Supabase создана с адресом clever-responder.
   const AUTH_URL = 'https://jbvcqegszgggvlbyccwk.supabase.co/functions/v1/clever-responder';
@@ -39,6 +40,14 @@
     el.hidden = false;
   }
   if (isWeb && el) {
+    if (user.id < 0) {
+      const ln = document.createElement('button');
+      ln.type = 'button';
+      ln.className = 'web-out';
+      ln.textContent = 'Привязать Телеграм';
+      ln.onclick = webLinkUi;
+      el.appendChild(ln);
+    }
     const out = document.createElement('button');
     out.type = 'button';
     out.className = 'web-out';
@@ -309,13 +318,17 @@
     const f = document.getElementById('profile');
     if (!f) return;
     f.hidden = false;
+    // на сайте без Телеграма имени нет — спрашиваем и его
+    const fn = f.elements.first_name, needName = isWeb && fn && !(user && user.first_name);
+    if (needName) { fn.closest('label').hidden = false; fn.required = true; }
     f.addEventListener('submit', e => {
       e.preventDefault();
       const last_name = f.elements.last_name.value.trim(), grade = f.elements.grade.value.trim();
+      const first_name = needName ? fn.value.trim() : '';
       const msg = f.querySelector('.msg');
-      if (!last_name || !grade) { msg.textContent = 'Заполните фамилию и класс.'; return; }
+      if (!last_name || !grade || (needName && !first_name)) { msg.textContent = needName ? 'Заполните имя, фамилию и класс.' : 'Заполните фамилию и класс.'; return; }
       f.elements.save.disabled = true;
-      api('profile', { last_name, grade }).then(res => {
+      api('profile', { last_name, grade, ...(first_name ? { first_name } : {}) }).then(res => {
         f.elements.save.disabled = false;
         if (!res) { msg.textContent = 'Не получилось сохранить, попробуйте ещё раз.'; return; }
         f.hidden = true;
@@ -340,58 +353,119 @@
     try { localStorage.removeItem('webAuth'); } catch (e) { /* хранилище недоступно */ }
     location.reload();
   }
-  // nonce знает только этот браузер; держим 10 минут, чтобы код из бота подошёл и после перезагрузки страницы
-  function webNonce(fresh) {
-    try {
-      const v = JSON.parse(localStorage.getItem('webNonce') || 'null');
-      if (!fresh && v && Date.now() - v.t < 540e3 && /^[a-f0-9]{32}$/.test(v.n)) return v.n;
-    } catch (e) { /* испорчено */ }
-    const n = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
-    try { localStorage.setItem('webNonce', JSON.stringify({ n, t: Date.now() })); } catch (e) { /* хранилище недоступно */ }
-    return n;
+  // форма в начале страницы (вид как у анкеты): один экземпляр на id, повторное нажатие прячет
+  function webForm(id, html) {
+    let f = document.getElementById(id);
+    if (f) { f.hidden = !f.hidden; return null; }
+    const main = document.querySelector('main');
+    if (!main) return null;
+    f = document.createElement('form');
+    f.id = id;
+    f.className = 'profile web-login';
+    f.innerHTML = html;
+    main.prepend(f);
+    return f;
   }
+  function post(body) {
+    return fetch(AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(r => r.json()).catch(() => ({ error: 'network' }));
+  }
+  function webSave(token) {
+    try { localStorage.setItem('webAuth', token); } catch (e) { return false; }
+    location.reload();
+    return true;
+  }
+  // Вход по почте: адрес → письмо с кодом из 6 цифр → код. nonce от сервера связывает код с этим браузером.
   function webLoginUi() {
-    const hello = document.getElementById('hello'), main = document.querySelector('main');
-    if (!hello || !main) return;
+    const hello = document.getElementById('hello');
+    if (!hello || !document.querySelector('main')) return;
     hello.innerHTML = '<button type="button" class="web-in">Войти</button>';
     hello.hidden = false;
-    let f = null;
     hello.querySelector('button').onclick = () => {
-      if (f) { f.hidden = !f.hidden; return; }
-      f = document.createElement('form');
-      f.className = 'profile web-login';
-      f.innerHTML = `<h2>Вход</h2>
-        <p class="muted">Откройте бота, нажмите «Запустить» и введите код, который он пришлёт.</p>
-        <div class="row"><a class="btn" target="_blank" rel="noopener">Открыть бота</a>
-        <label>Код <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" required></label></div>
-        <button name="go" class="btn solid" type="submit">Войти</button><span class="msg"></span>`;
-      const a = f.querySelector('a'), msg = f.querySelector('.msg');
-      const link = fresh => { a.href = `https://t.me/${BOT}?start=login_${webNonce(fresh)}`; };
-      link(false);
-      a.addEventListener('click', () => { msg.textContent = ''; });
+      const f = webForm('web-login', `<h2>Вход</h2>
+        <div class="row"><label>Почта <input name="email" type="email" autocomplete="email" maxlength="100" required></label>
+        <label hidden>Код из письма <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label></div>
+        <button name="go" class="btn solid" type="submit">Получить код</button><span class="msg"></span>`);
+      if (!f) return;
+      const msg = f.querySelector('.msg'), codeIn = f.elements.code;
+      let nonce = '';
+      f.elements.email.focus();
       f.addEventListener('submit', e => {
         e.preventDefault();
-        const nonce = webNonce(false), code = f.elements.code.value.trim();
-        f.elements.go.disabled = true;
         msg.textContent = '';
-        fetch(AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ web: 'claim', nonce, code }) })
-          .then(r => r.json()).catch(() => ({ error: 'network' })).then(r => {
-            f.elements.go.disabled = false;
-            if (r && r.ok && r.token) {
-              try { localStorage.setItem('webAuth', r.token); localStorage.removeItem('webNonce'); } catch (e) { msg.textContent = 'Браузер не даёт сохранить вход.'; return; }
-              location.reload();
+        f.elements.go.disabled = true;
+        const done = () => { f.elements.go.disabled = false; };
+        if (!nonce) {
+          post({ web: 'email_start', email: f.elements.email.value }).then(r => {
+            done();
+            if (!r || !r.ok) {
+              msg.textContent = r && r.error === 'bad email' ? 'Проверьте адрес.' : r && (r.error === 'limit' || r.error === 'busy')
+                ? 'Слишком много писем, попробуйте через час.' : 'Не получилось отправить письмо, попробуйте ещё раз.';
               return;
             }
-            const err = r && r.error;
-            if (err === 'expired' || err === 'tries') link(true);
-            msg.textContent = err === 'pending' ? 'Сначала откройте бота и нажмите «Запустить».'
-              : err === 'code' ? 'Неверный код.'
-              : err === 'expired' || err === 'tries' ? 'Код устарел. Откройте бота ещё раз.'
-              : 'Нет связи с сервером, попробуйте ещё раз.';
+            nonce = r.nonce;
+            f.elements.email.readOnly = true;
+            codeIn.closest('label').hidden = false;
+            codeIn.required = true;
+            codeIn.focus();
+            f.elements.go.textContent = 'Войти';
+            msg.textContent = 'Код отправлен на почту.';
           });
+          return;
+        }
+        post({ web: 'email_claim', nonce, code: codeIn.value.trim() }).then(r => {
+          done();
+          if (r && r.ok && r.token) { if (!webSave(r.token)) msg.textContent = 'Браузер не даёт сохранить вход.'; return; }
+          const err = r && r.error;
+          if (err === 'expired' || err === 'tries') {   // начать заново: новое письмо
+            nonce = '';
+            f.elements.email.readOnly = false;
+            codeIn.value = '';
+            f.elements.go.textContent = 'Получить код';
+          }
+          msg.textContent = err === 'code' ? 'Неверный код.' : err === 'expired' || err === 'tries' ? 'Код устарел, получите новый.'
+            : 'Нет связи с сервером, попробуйте ещё раз.';
+        });
       });
-      main.prepend(f);
-      f.elements.code.focus();
     };
+  }
+  // Привязка Телеграма: бот по ссылке start=link_<nonce> присылает код из 4 цифр. nonce знает только этот браузер.
+  function webLinkUi() {
+    const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+    let n = rnd();
+    const f = webForm('web-link', `<h2>Привязать Телеграм</h2>
+      <p class="muted">Прогресс, ДЗ и звёзды из Телеграма появятся здесь.</p>
+      <div class="row"><a class="btn" target="_blank" rel="noopener" href="https://t.me/${BOT}?start=link_${n}">Открыть бота</a>
+      <label>Код из бота <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" required></label></div>
+      <button name="go" class="btn solid" type="submit">Привязать</button><span class="msg"></span>`);
+    if (!f) return;
+    const msg = f.querySelector('.msg');
+    f.addEventListener('submit', e => {
+      e.preventDefault();
+      f.elements.go.disabled = true;
+      msg.textContent = '';
+      post({ initData: tg.initData, action: 'tg_link', nonce: n, code: f.elements.code.value.trim() }).then(r => {
+        f.elements.go.disabled = false;
+        if (r && r.ok && r.token) {
+          // неотправленные ответы — на новый id (иначе очередь осталась бы под старым)
+          try {
+            const to = JSON.parse(new URLSearchParams(r.token).get('user')).id;
+            const old = JSON.parse(localStorage.getItem(QKEY) || '[]'), cur = JSON.parse(localStorage.getItem('tgOutbox:' + to) || '[]');
+            if (old.length) localStorage.setItem('tgOutbox:' + to, JSON.stringify(cur.concat(old)));
+            localStorage.removeItem(QKEY);
+          } catch (e) { /* не страшно: ответы останутся в браузере */ }
+          if (!webSave(r.token)) msg.textContent = 'Браузер не даёт сохранить вход.';
+          return;
+        }
+        const err = r && r.error;
+        if (err === 'expired' || err === 'tries') { n = rnd(); f.querySelector('a').href = `https://t.me/${BOT}?start=link_${n}`; }
+        msg.textContent = err === 'pending' ? 'Сначала откройте бота и нажмите «Запустить».'
+          : err === 'code' ? 'Неверный код.'
+          : err === 'taken' ? 'Этот Телеграм уже привязан к другой почте.'
+          : err === 'linked' ? 'Телеграм уже привязан.'
+          : err === 'expired' || err === 'tries' ? 'Код устарел. Откройте бота ещё раз.'
+          : 'Нет связи с сервером, попробуйте ещё раз.';
+      });
+    });
   }
 })();
