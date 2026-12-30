@@ -766,6 +766,8 @@ html.cm-open, html.cm-open body { overflow: hidden; }
 .cm-share p { margin: 0 0 10px; }
 .cm-share p:last-child { margin: 0; }
 .cm-share input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #C9CDD8; border-radius: 8px; font: 14px "PT Sans", sans-serif; color: #1B1F3B; background: #F7F8FB; }
+.cm-link { display: flex; gap: 8px; margin-bottom: 12px; }
+.cm-share .cm-link input { flex: 1; min-width: 0; width: auto; }
 .cm-share-b { display: flex; gap: 8px; margin-top: 10px; }
 .cm-who-l { display: flex; flex-direction: column; align-items: stretch; max-height: 50vh; overflow: auto; margin-top: 8px; }
 .cm-who-l .cm-b { justify-content: flex-start; flex: none; font-weight: 400; }

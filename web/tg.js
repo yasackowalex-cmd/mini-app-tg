@@ -19,12 +19,20 @@
   // ссылка учителя на урок (t.me/<бот>?startapp=l_3-1-7_<код>, урок ОГЭ — l_oge-1-1-2_<код>) сразу открывает урок
   const lsp = ((tg.initDataUnsafe || {}).start_param || '').match(/^l_((?:oge-)?)(\d+(?:-\d+)*)(?:_[a-f0-9]{12})?$/);
   if (lsp) location.hash = '#lesson=' + lsp[1] + lsp[2].replace(/-/g, '.');
+  // ссылка на общую доску занятия (t.me/<бот>?startapp=b_<код доски>)
+  const bsp = ((tg.initDataUnsafe || {}).start_param || '').match(/^b_([a-f0-9]{32})$/);
+  if (bsp) {
+    location.hash = '#live=' + bsp[1];
+    if (tg.disableVerticalSwipes) try { tg.disableVerticalSwipes(); } catch (e) { /* старый Телеграм */ }   // линия вниз не должна сворачивать приложение
+  }
   // Тёмную тему Телеграма не берём: чертежи нарисованы чёрным по белому. Цвета шапки — из оформления ученика (skin.js).
   const cs = getComputedStyle(document.documentElement);
   if (tg.setHeaderColor) tg.setHeaderColor(cs.getPropertyValue('--dark').trim() || '#1B1F3B');
   if (tg.setBackgroundColor) tg.setBackgroundColor(cs.getPropertyValue('--bg').trim() || '#F4F5F8');
   // Имя из initDataUnsafe не проверено подписью; годится только для приветствия.
   const user = tg.initDataUnsafe && tg.initDataUnsafe.user;
+  // подпись у курсора на общей доске (class.js): пока вход не закончен — имя из Телеграма, потом из профиля
+  window.tgName = [user && user.first_name, user && user.last_name].filter(Boolean).join(' ').slice(0, 30);
   const el = document.getElementById('hello');
   if (user && user.first_name && el) {
     el.textContent = `Привет, ${user.first_name}!`;
@@ -196,6 +204,10 @@
     window.tgUser = res.user;
     window.tgApi = api;
     window.tgTeacher = !!res.teacher;
+    if (res.profile && res.profile.last_name) {
+      window.tgName = [res.profile.last_name, res.profile.first_name || (user && user.first_name)].filter(Boolean).join(' ').slice(0, 30);
+      document.dispatchEvent(new CustomEvent('tg-name'));
+    }
     // вход на сайт продлеваем раз в сутки (живёт 30 суток от продления; права учителя — по входу не старше суток)
     if (isWeb && Date.now() / 1000 - Number(tg.initDataUnsafe.auth_date) > 43200) api('web_refresh').then(r => {
       if (!r || !r.token) return;

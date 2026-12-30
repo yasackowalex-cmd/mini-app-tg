@@ -203,6 +203,7 @@
     id: getJson('cmLive', {})[id],
     key: () => getJson('cmKey', null),
     url: live => SITE + '#live=' + live,
+    tg: live => `https://t.me/${BOT}?startapp=b_${live}`,   // доска откроется в приложении, имя — из профиля (tg.js)
     remember(live) { this.id = live; setJson('cmLive', { ...getJson('cmLive', {}), [id]: live }); },
     forget() { this.id = null; const all = getJson('cmLive', {}); delete all[id]; setJson('cmLive', all); },
   });

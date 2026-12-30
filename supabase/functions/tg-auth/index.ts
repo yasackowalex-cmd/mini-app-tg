@@ -118,7 +118,7 @@ export async function verifyInitData(initData: string, botToken: string, maxAgeS
 // и сайт получает данные входа того же вида, что initData Телеграма (user, auth_date, web, hash), только с подписью
 // ключом WebSite. Ими сайт ходит в функцию как из Телеграма, поэтому весь прогресс ученика остаётся при нём.
 // Код нужен, чтобы чужая ссылка login_… не впустила постороннего в аккаунт ученика: код приходит только ученику.
-export const WEB_AGE = 30 * 86400, WEB_MAX = 120 * 86400, WEB_CODE_TTL = 600, WEB_TRIES = 5;
+export const WEB_AGE = 30 * 86400, WEB_MAX = 120 * 86400, WEB_CODE_TTL = 600, WEB_TRIES = 5, WEB_PER_HOUR = 5;
 export async function webToken(user: { id: number; first_name?: string }, first: number, botToken: string, now = Math.floor(Date.now() / 1000)): Promise<string> {
   const u = JSON.stringify({ id: user.id, first_name: String(user.first_name ?? '').slice(0, 64) });
   const params = new URLSearchParams({ user: u, auth_date: String(now), web: String(first) });
@@ -131,6 +131,10 @@ const sha = async (s: string) => hex(new Uint8Array(await crypto.subtle.digest('
 export async function webLoginStart(nonce: string, from: { id: number; first_name?: string }, db: any): Promise<string | null> {
   const old = new Date(Date.now() - 3600e3).toISOString();
   await db.from('web_logins').delete().lt('created_at', old);
+  // не больше WEB_PER_HOUR начатых входов в час на ученика: иначе ссылками можно засыпать его кодами
+  const { count, error: cerr } = await db.from('web_logins').select('id', { count: 'exact', head: true }).eq('tg_id', from.id);
+  if (cerr) return null;
+  if ((count ?? 0) >= WEB_PER_HOUR) return 'limit';
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
   const { error } = await db.from('web_logins').insert({ id: await sha(nonce), tg_id: from.id, first_name: String(from.first_name ?? '').slice(0, 64), code });
   return error ? null : code;
@@ -1168,8 +1172,9 @@ export async function onUpdate(upd: any, send: Send, db?: any): Promise<boolean>
   const wl = text.match(/^\/start login_([a-f0-9]{32})$/);
   if (wl && db) {
     const code = await webLoginStart(wl[1], m.from, db);
-    return send(Number(m.chat.id), code
-      ? `Код для входа на сайт: ${code}\n\nВведите его на сайте. Код действует 10 минут. Никому его не сообщайте: с ним входят в ваш аккаунт.`
+    return send(Number(m.chat.id), code === 'limit' ? 'Слишком много попыток входа. Попробуйте через час.'
+      : code
+      ? `Код для входа на сайт: ${code}\n\nВведите его на сайте, где вы сами нажали «Войти». Код действует 10 минут. Никому его не сообщайте, даже учителю: с ним входят в ваш аккаунт.`
       : 'Не получилось начать вход. Нажмите «Войти» на сайте ещё раз.', { text: 'Открыть приложение', web_app: { url: APP_URL } });
   }
   return send(Number(m.chat.id), WELCOME(m.from.first_name), { text: 'Открыть приложение', web_app: { url: APP_URL } });
