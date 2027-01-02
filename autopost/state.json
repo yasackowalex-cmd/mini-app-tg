@@ -62,10 +62,17 @@
     "kim": 25,
     "date": "2026-12-31 15:12",
     "tg_message_id": 697
+   },
+   {
+    "id": "dem27_v20_n13",
+    "section": "Оптика",
+    "kim": 13,
+    "date": "2027-01-02 15:15",
+    "tg_message_id": 701
    }
   ],
   "skipped": {},
-  "last_section": "Электродинамика",
-  "last_slot": "2026-12-31"
+  "last_section": "Оптика",
+  "last_slot": "2027-01-02"
  }
 }
